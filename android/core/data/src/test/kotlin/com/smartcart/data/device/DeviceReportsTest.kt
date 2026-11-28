@@ -118,3 +118,19 @@ class DeviceReportsTest {
         assertEquals(second, ApiJson.strict.decodeFromString(TaskProgressReport.serializer(), ApiJson.strict.encodeToString(TaskProgressReport.serializer(), second)))
     }
 }
+
+/** 5.2: a phone that finished before its first report sends RUNNING and then where it is, both at once. */
+class CatchUpTest {
+    private val adapter = com.smartcart.model.AdapterRef("teststore", "1")
+    private fun report(status: com.smartcart.model.TaskStatus) = com.smartcart.model.TaskProgressReport(3, status, 7, emptyList(), adapter = adapter)
+
+    @org.junit.Test fun aDirectStepIsOneReport() {
+        org.junit.Assert.assertEquals(1, DeviceReports.catchUp(com.smartcart.model.TaskStatus.RUNNING, report(com.smartcart.model.TaskStatus.CART_READY)).size)
+    }
+
+    @org.junit.Test fun aMissingStepIsBridgedAndTheRealStateFollowsAtOnce() {
+        val r = DeviceReports.catchUp(com.smartcart.model.TaskStatus.APPROVED, report(com.smartcart.model.TaskStatus.CART_READY))
+        org.junit.Assert.assertEquals(listOf(com.smartcart.model.TaskStatus.RUNNING, com.smartcart.model.TaskStatus.CART_READY), r.map { it.status })
+        org.junit.Assert.assertEquals(listOf(3, 4), r.map { it.reportSeq })
+    }
+}

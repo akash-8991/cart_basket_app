@@ -76,7 +76,8 @@ class DeviceComparisonRepositoryTest {
     private fun ComparisonQuote.of(p: ProviderKey) = providerResults.single { it.provider == p }
 
     @Test fun pricesReadOnThePhoneReplaceTheBoundProvider() = runBlocking {
-        val e = env()
+        // A little time per screen, so the reading is still going when the comparison is first observed.
+        val e = env(phone = Phone(FakeStore("normal", System::currentTimeMillis, latencyMs = 30)))
         val (id, seen) = e.compare()
         val final = seen.last()
         assertTrue("in progress until the phone has read every price", seen.dropLast(1).all { it.status == ComparisonStatus.IN_PROGRESS })

@@ -224,36 +224,41 @@ class DeviceCartTaskRepository(
     private fun startReporting(server: TaskServer, taskId: String, run: Run) {
         run.reporter = scope.launch {
             for (unit in run.changed) {
-                while (true) {
-                    val t = tasks.value[taskId] ?: return@launch
-                    val full = DeviceReports.progress(t, run.reportSeq + 1, run.reportedEventSeq, run.adapter) ?: break
-                    val last = lastReported[taskId] ?: TaskStatus.APPROVED
-                    if (full.events.isEmpty() && run.reportSeq > 0 && full.status == last) break
-                    // Reports may lag the phone; D-002 has no shortcut such as APPROVED → CART_READY, so pass through
-                    // RUNNING first (with the events), then send where the phone is now.
-                    val bridge = full.status != last && full.status != TaskStatus.RUNNING &&
-                        !TaskStateMachine.canTransition(last, full.status) && TaskStateMachine.canTransition(last, TaskStatus.RUNNING)
-                    val report = if (bridge) full.copy(status = TaskStatus.RUNNING, checkpoint = null, needsUserAction = null, failure = null, cart = null) else full
-                    when (val r = server.reportProgress(taskId, report)) {
-                        is ApiResult.Success -> {
-                            run.reportSeq = report.reportSeq
-                            run.reportedEventSeq = maxOf(run.reportedEventSeq, report.events.maxOfOrNull { it.seq } ?: 0)
-                            lastReported[taskId] = report.status
-                            run.onServer.value = r.value.status
-                            adopt(taskId, run, r.value)
-                            break
-                        }
-                        is ApiResult.Failure -> {
-                            if (r.error.code == ErrorCode.TASK_STATE_CONFLICT || r.error.code == ErrorCode.FORBIDDEN) {
-                                // The server won't take this task's reports any more: read where it stands and follow it.
-                                (server.getTask(taskId) as? ApiResult.Success)?.let { adopt(taskId, run, it.value) }
-                                break
-                            }
-                            kotlinx.coroutines.delay(retryMillis)
-                        }
-                    }
+                val t = tasks.value[taskId] ?: return@launch
+                val full = DeviceReports.progress(t, run.reportSeq + 1, run.reportedEventSeq, run.adapter)
+                val last = lastReported[taskId] ?: TaskStatus.APPROVED
+                val due = full != null && !(full.events.isEmpty() && run.reportSeq > 0 && full.status == last)
+                // Every report needed to bring the server to the phone's state goes now, in order (DeviceReports.catchUp).
+                if (due) for (report in DeviceReports.catchUp(last, full!!)) {
+                    if (!send(server, taskId, run, report)) break
                 }
                 if (tasks.value[taskId]?.let { it.status.isTerminal || it.status == TaskStatus.CART_READY } == true && run.runner == null) break
+            }
+        }
+    }
+
+    /**
+     * Sends one report, retrying with the same number until the server answers (it answers a repeat the same way).
+     * Returns false when the server won't take this task's reports any more; the phone then follows the server.
+     */
+    private suspend fun send(server: TaskServer, taskId: String, run: Run, report: com.smartcart.model.TaskProgressReport): Boolean {
+        while (true) {
+            when (val r = server.reportProgress(taskId, report)) {
+                is ApiResult.Success -> {
+                    run.reportSeq = report.reportSeq
+                    run.reportedEventSeq = maxOf(run.reportedEventSeq, report.events.maxOfOrNull { it.seq } ?: 0)
+                    lastReported[taskId] = report.status
+                    run.onServer.value = r.value.status
+                    adopt(taskId, run, r.value)
+                    return true
+                }
+                is ApiResult.Failure -> {
+                    if (r.error.code == ErrorCode.TASK_STATE_CONFLICT || r.error.code == ErrorCode.FORBIDDEN) {
+                        (server.getTask(taskId) as? ApiResult.Success)?.let { adopt(taskId, run, it.value) }
+                        return false
+                    }
+                    kotlinx.coroutines.delay(retryMillis)
+                }
             }
         }
     }

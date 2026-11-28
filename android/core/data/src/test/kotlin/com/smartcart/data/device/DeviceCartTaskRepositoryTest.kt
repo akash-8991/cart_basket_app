@@ -115,7 +115,8 @@ class DeviceCartTaskRepositoryTest {
         assertTrue(done.events.any { it.type == TaskEventType.CART_VERIFIED })
         assertEquals("event numbers are unique and in order", done.events.map { it.seq }.sorted().distinct(), done.events.map { it.seq })
         assertTrue(done.actionsUsed in 1..done.limits.maxActions)
-        assertNull("no active task once the cart is ready", e.tasks.activeTask.value)
+        // The active task clears just after the task itself reports cart-ready; wait for it rather than race it.
+        assertNull("no active task once the cart is ready", withTimeout(5_000) { e.tasks.activeTask.first { it == null } })
         assertFalse("payment is never touched", e.store.clicks.any { "pay" in it.lowercase() })
 
         val h = (e.tasks.createHandoff(t.taskId) as ApiResult.Success).value

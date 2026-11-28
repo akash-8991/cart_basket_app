@@ -61,6 +61,24 @@ object DeviceReports {
      * while the task is in a state only the server or the person sets. Text is cut to the contract's 200
      * characters.
      */
+    /**
+     * The reports that bring the server from [last] to where the phone is ([full]). Usually just [full]. Reports
+     * can lag the phone, and D-002 has no shortcut such as APPROVED → CART_READY, so the phone then passes through
+     * RUNNING first (carrying the events) and sends where it is now straight after — both, in that order. (5.2: the
+     * second report used to wait for the phone's next change, which never came once it had finished.)
+     */
+    fun catchUp(last: com.smartcart.model.TaskStatus, full: TaskProgressReport): List<TaskProgressReport> {
+        val running = com.smartcart.model.TaskStatus.RUNNING
+        val bridge = full.status != last && full.status != running &&
+            !com.smartcart.data.automation.TaskStateMachine.canTransition(last, full.status) &&
+            com.smartcart.data.automation.TaskStateMachine.canTransition(last, running)
+        if (!bridge) return listOf(full)
+        return listOf(
+            full.copy(status = running, checkpoint = null, needsUserAction = null, failure = null, cart = null),
+            full.copy(reportSeq = full.reportSeq + 1, events = emptyList()),
+        )
+    }
+
     fun progress(task: CartTask, reportSeq: Int, lastReportedEventSeq: Int, adapter: Adapter): TaskProgressReport? {
         if (task.status !in TaskProgressReport.DEVICE_STATUSES) return null
         return TaskProgressReport(
