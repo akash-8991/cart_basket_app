@@ -314,6 +314,30 @@ class Phase4Stubs(
         return list.with("recommendations", JsonArray(mine.filter { category == null || it.jsonObject.str("category") == category }))
     }
 
+    // ------------------------------------------------------------------ export and deletion (5.1)
+
+    /** "Delete my order history": synced orders and import sessions, and what was derived from them. */
+    fun eraseHistory(userId: String) {
+        history.eraseUser(userId)
+        deletedOrders.removeIf { it.startsWith("$userId:") }
+        dismissed.removeIf { it.startsWith("$userId:") }
+    }
+
+    /** Account deletion: everything Phase 4 holds for [userId]. */
+    fun eraseAll(userId: String) {
+        eraseHistory(userId)
+        tasks.eraseUser(userId)
+        quotes.keys.removeIf { it.startsWith("$userId:") }
+        confirmations.keys.removeIf { it.startsWith("$userId:") }
+        store.keys.removeIf { it.split(":").getOrNull(1) == userId }
+    }
+
+    /** The person's synced orders, for their data export. */
+    fun exportHistory(userId: String): JsonArray = JsonArray(history.uploaded(userId).orEmpty())
+
+    /** The person's cart tasks, for their data export. */
+    fun exportTasks(userId: String): JsonArray = JsonArray(tasks.all(userId))
+
     fun recommendationFeedback(userId: String, recommendationId: String, useful: Boolean) {
         if (!useful) dismissed += "$userId:$recommendationId"
     }

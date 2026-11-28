@@ -1,5 +1,6 @@
 package com.smartcart.server.chat
 
+import kotlinx.serialization.json.put
 import com.smartcart.server.audit.RequestContext
 import com.smartcart.server.flags.Flags
 import com.smartcart.server.http.ApiException
@@ -59,6 +60,18 @@ class ChatService(
     }
 
     fun deleteAll(userId: String) = repo.deleteAll(userId)
+
+    /** Every conversation the person has, as stored (already redacted), for their data export (5.1). */
+    fun exportAll(userId: String): kotlinx.serialization.json.JsonArray = kotlinx.serialization.json.JsonArray(
+        repo.sessions(userId, 10_000, null).map { s ->
+            kotlinx.serialization.json.buildJsonObject {
+                put("session_id", s.sessionId); put("category", s.category); put("title", s.title); put("created_at", s.createdAt.toString())
+                put("messages", kotlinx.serialization.json.JsonArray(repo.messages(s.sessionId).map { m ->
+                    kotlinx.serialization.json.buildJsonObject { put("role", m.role); put("text", m.text); put("at", m.createdAt.toString()) }
+                }))
+            }
+        },
+    )
 
     fun purgeExpired(): Int = repo.purgeInactiveSince(clock.instant().minus(ChatLimits.RETENTION))
 

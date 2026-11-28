@@ -99,8 +99,15 @@ class Services(
     val gateway = ClaudeGateway(intentModel, flags, limiter, metrics)
     val chat = ChatService(ChatRepository(db), gateway, me, flags, limiter, clock).also { c ->
         dataRequests.onErase("chat") { userId -> c.deleteAll(userId) }
+        dataRequests.onExport("chats") { userId -> c.exportAll(userId) }
     }
-    val phase4 = Phase4Stubs(flags, providers, me, limiter, clock, secrets)
+    // Phase 4 data is held in memory in development; it is exported and erased like the rest (5.1).
+    val phase4 = Phase4Stubs(flags, providers, me, limiter, clock, secrets).also { p ->
+        dataRequests.onErase("history") { userId -> p.eraseHistory(userId) }
+        dataRequests.onErase("account") { userId -> p.eraseAll(userId) }
+        dataRequests.onExport("order_history") { userId -> p.exportHistory(userId) }
+        dataRequests.onExport("cart_tasks") { userId -> p.exportTasks(userId) }
+    }
 }
 
 fun main() {

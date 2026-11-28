@@ -1,0 +1,71 @@
+# Phase 5 — Hardening
+
+**Started:** 28 November 2026, on the project owner's go-ahead ("Continue with further phases").
+**Output (plan §2):** prompt-injection evals, abuse/load/chaos/DR tests, SBOM, secret scanning, signed builds, runbooks.
+**Exit gate:** audit v1.2 §22 P0 and P1 backlog closed. **Sign-off:** security.
+
+## 1. Where Phase 4 stands
+
+Phase 4 isn't closed. Its exit gate (one end-to-end slice per category, no payment, signed off by product and legal/policy) needs the real partner adapters (4.8), which need the device spike with team test accounts and the policy, terms and privacy reviews (R-01, R-02, R-05). None of that can be done in code. Everything else in Phase 4 is built and tested against SmartCart Test Store, and 4.7's live smoke run is waiting for the owner's key.
+
+Phase 5 doesn't depend on partner apps, so it starts now, alongside the people-side work for 4.8.
+
+## 2. The audit backlog (§22)
+
+### P0 — before any external pilot
+
+| # | Item | Status | Evidence |
+|---|---|---|---|
+| 1 | Backend-only Claude API key | ✅ code; CI scan in 5.2 | D-019, D-037; the key is read from the server environment only; A-04 repo and APK scan arrives with CI (5.2) |
+| 2 | Password hashing, session rotation, recovery throttling | ✅ | D-018; `RegisterLoginTest`, `SessionsTokensTest`, `RecoveryTest` |
+| 3 | Explicit automation consent; hard payment/OTP/CAPTCHA blocks | ✅ | D-027, D-028; `TaskRunnerTest`, `AutomationRuntimeDeviceTest` (every hazard scenario on five devices) |
+| 4 | Provider allowlist and emergency stop | ✅ | Package + signing-certificate allowlist and emergency stop (4.1); `TaskRunnerTest`, device tests |
+| 5 | Object-level authorization tests | ✅ | `SessionsTokensTest`, `TaskThreatsTest`, `Cr005Test`, `Cr007Test`, `DashboardFromHistoryTest` (A-15, A-17) |
+| 6 | Data minimization; no raw screen upload by default | ✅ | A-10: `HistoryCaptureTest`, `DeviceHistoryRepositoryTest` (every request body inspected), `Cr007Test` |
+| 7 | Signed short-lived handoff tokens | ✅ | D-032, D-033; `TaskThreatsTest` (A-08), `Cr006Test` |
+| 8 | Prompt-injection and output-schema guardrails | ✅ | D-022, D-037; `GatewaySafetyTest`, `PromptInjectionSmokeTest`; live run pending the key |
+| 9 | Centralized audit logging without secrets | ✅ | Append-only `audit_log` (trigger-protected); `LogRedactionTest`, `AdminApiTest` |
+| 10 | Kill switch for each provider adapter | ✅ | D-021; `ProvidersTest`, `TaskRunnerTest` (kill switch before and during a task) |
+
+### P1 — before public beta
+
+| # | Item | Status | Slice / owner |
+|---|---|---|---|
+| 1 | External penetration test | Needs people | Security vendor, after 5.2–5.6 |
+| 2 | Full account/device session management | ✅ | Sessions screen (S-SET), `SessionsTokensTest`: list, revoke one, revoke others, reuse detection |
+| 3 | Data export/deletion workflow | **Gap found** | **5.1**: deletion never reached Phase 4 stores (synced orders, tasks, quotes, handoff links); "delete my order history" reported success and deleted nothing; export left out chat and orders |
+| 4 | Backup restore and disaster-recovery test | Open | 5.4 |
+| 5 | Complete comparison snapshot/auditability | Open | 5.7 (Phase 4 quotes and tasks live in memory) |
+| 6 | Provider version compatibility and canary monitoring | Needs 4.8 | Adapters carry a version (CR-005); canaries need real adapters |
+| 7 | SBOM, signing-key protection, supply-chain controls | Open | 5.2 |
+| 8 | Cost quotas and Claude circuit breakers | Partly | Per-user daily budget exists (D-022); circuit breaker and spend cap in 5.3 |
+| 9 | Accessibility/partner-policy review | Needs people | R-01, R-02 |
+| 10 | Operational dashboards and alerting | Open | 5.5 |
+
+## 3. Slices (each one commit, pushed; ask before each)
+
+| # | Slice | Contents | Done when |
+|---|---|---|---|
+| 5.1 | **Export and deletion cover everything** | Every store that holds a person's data registers an eraser and an exporter: chat, synced history, cart tasks, quotes, handoff links, suggestion feedback. "Delete order history" deletes it; deleting the account deletes all of it; the export includes it | Tests prove each store is emptied and exported |
+| 5.2 | **CI and supply chain** | GitHub Actions: backend tests, app JVM tests and lint, contract checks; secret scan of the repository and of the built APK (A-04); SBOM for both builds; release signing only from CI secrets, never in the repository; dependency update config | Pipeline green on `main`; a planted fake key fails the scan |
+| 5.3 | **Claude circuit breaker and spend cap** | After repeated model failures, stop calling for a cool-down (deterministic path answers); a global daily call cap; metrics for both | Chaos test: model down → breaker opens → recovers |
+| 5.4 | **Backup, restore and DR** | Scripted `pg_dump`/restore; a test that restores into a fresh database and the app works on it; runbook with RPO/RTO | Restore test passes; runbook reviewed |
+| 5.5 | **Dashboards, alerts, runbooks** | Alert rules and dashboards from the metrics the server exports (auth abuse, recovery, Claude errors and spend, automation failures, wrong-cart reports, deep-link failures, imports, latency); incident runbooks | Rules load in Prometheus' checker; each alert links a runbook |
+| 5.6 | **Abuse, load and chaos tests** | Load test against the main paths with the audit's latency targets; abuse tests on rate limits; chaos: Redis down, database slow, model down | Targets met or gaps recorded |
+| 5.7 | **Comparison and task auditability** | Quotes, task snapshots and handoff grants stored in PostgreSQL (migrations) instead of memory; a task always links to the snapshot it was approved on | Restart keeps them; audit query shows snapshot → approval → task |
+
+## 4. Needs people
+
+| What | Who | Blocks |
+|---|---|---|
+| Penetration test (P1 #1) | Security vendor | Phase 5 exit |
+| Play AccessibilityService policy (R-01) and provider terms (R-02) (P1 #9) | Policy / legal | Phase 5 exit, release builds with the service |
+| Live Claude smoke run (4.7) | Project owner with `ANTHROPIC_API_KEY` | 4.7 done |
+| Device spike Q1–Q9, then adapters and canaries (P1 #6) | Owner / QA with test accounts | 4.8, Phase 4 exit |
+| GitHub repository secrets for release signing (5.2) | Project owner | Signed release builds in CI |
+
+## 5. Progress
+
+| Slice | Status | Notes |
+|---|---|---|
+| 5.1 Export and deletion cover everything | ✅ 28 Nov 2026 | D-038. Erasers and exporters for chat, synced history, cart tasks, handoff links, quotes and suggestion feedback. Two bugs closed: "delete my order history" deleted nothing while saying it had, and account deletion left Phase 4 data behind. 3 new tests (history deletion leaves the account and other people's data; account deletion leaves nothing for someone who later takes the same user ID; the export holds chats, orders and tasks, never the password). Backend 197 tests |

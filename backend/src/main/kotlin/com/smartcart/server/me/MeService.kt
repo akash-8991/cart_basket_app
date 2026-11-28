@@ -170,7 +170,8 @@ fun providerName(key: String) = when (key) {
 
 /**
  * Carries out export and deletion requests outside the request path. Features that store user data
- * register an eraser for their scope (chat registers "chat" in slice 3.5; history arrives in Phase 4).
+ * register an eraser for their scope ("chat", "history"; "account" for data with no scope of its own) and an
+ * exporter (5.1). Deleting the account runs every eraser.
  */
 class DataRequestProcessor(
     private val repo: MeRepository,
@@ -182,7 +183,12 @@ class DataRequestProcessor(
     private val log = LoggerFactory.getLogger(DataRequestProcessor::class.java)
     private val erasers = mutableMapOf<String, MutableList<(String) -> Unit>>()
 
+    private val exporters = linkedMapOf<String, (String) -> kotlinx.serialization.json.JsonElement>()
+
     fun onErase(scope: String, eraser: (userId: String) -> Unit) { erasers.getOrPut(scope) { mutableListOf() } += eraser }
+
+    /** Adds [key] to every data export, with what [exporter] returns for the person. */
+    fun onExport(key: String, exporter: (userId: String) -> kotlinx.serialization.json.JsonElement) { exporters[key] = exporter }
 
     /** Processes queued requests; returns how many were handled. Safe to run from several instances. */
     fun processPending(max: Int = 20): Int {
@@ -220,6 +226,7 @@ class DataRequestProcessor(
             put("consents", JsonArray(repo.consents(r.userId).map { JsonObject(mapOf("key" to JsonPrimitive(it.key), "granted" to JsonPrimitive(it.granted), "version" to JsonPrimitive(it.version), "updated_at" to JsonPrimitive(it.updatedAt.toString()))) }))
             put("consent_history", JsonArray(repo.consentHistory(r.userId).map { JsonObject(mapOf("key" to JsonPrimitive(it.key), "granted" to JsonPrimitive(it.granted), "version" to JsonPrimitive(it.version), "at" to JsonPrimitive(it.at.toString()))) }))
             put("activity", JsonArray(repo.activity(r.userId, 10_000, null).map { JsonObject(mapOf("at" to JsonPrimitive(it.at.toString()), "type" to JsonPrimitive(it.type), "summary" to JsonPrimitive(it.summary))) }))
+            exporters.forEach { (key, exporter) -> put(key, exporter(r.userId)) }
         }
         mailer.send(p.email, MailTemplate.DATA_EXPORT, mapOf("request_id" to r.requestId, "export_json" to doc.toString()))
         repo.finishRequest(r.requestId, "completed", clock.instant())

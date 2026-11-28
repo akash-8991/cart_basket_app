@@ -216,6 +216,14 @@ class HistoryImports(
     fun uploaded(userId: String): List<JsonObject>? =
         orders[userId]?.values?.toList()?.takeIf { it.isNotEmpty() }?.sortedByDescending { it["ordered_at"].toString() }
 
+    /** Deletes everything [userId] imported: synced orders, their duplicate references and import sessions (5.1). */
+    fun eraseUser(userId: String) {
+        val mine = orders.remove(userId)?.keys.orEmpty()
+        byRef.values.removeAll(mine)
+        sessions.keys.removeIf { it.startsWith("$userId:") }
+        lastUpload.remove(userId)
+    }
+
     /** When the person's orders last arrived; null if they never synced any. */
     fun lastUploaded(userId: String): Instant? = lastUpload[userId]
 

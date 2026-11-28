@@ -49,6 +49,12 @@ class HandoffTokens(private val secrets: Secrets, private val clock: Clock, priv
         return token to expires
     }
 
+    /** Forgets every link issued to [userId] (account deletion, 5.1); their links stop working at once. */
+    fun eraseUser(userId: String) {
+        grants.entries.removeIf { it.value.userId == userId }
+        current.entries.removeIf { !grants.containsKey(it.value) }
+    }
+
     /** Checks a token presented by [userId] for [packageName] and uses it up. */
     fun redeem(userId: String, token: String, packageName: String?): Redeemed {
         if (!TOKEN.matches(token)) return Redeemed.Refused("malformed")

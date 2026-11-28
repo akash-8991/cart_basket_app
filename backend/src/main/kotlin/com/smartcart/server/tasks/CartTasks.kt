@@ -213,6 +213,15 @@ class CartTasks(
 
     // ------------------------------------------------------------------ read
 
+    /** All of [userId]'s tasks as the API shows them (data export, 5.1). */
+    fun all(userId: String): List<JsonObject> = tasks.values.filter { it.userId == userId }.sortedBy { it.createdAt }.map { it.json() }
+
+    /** Deletes [userId]'s tasks and their handoff links (account deletion, 5.1). */
+    fun eraseUser(userId: String) {
+        tasks.keys.removeIf { it.startsWith("$userId:") }
+        handoffs.eraseUser(userId)
+    }
+
     fun get(userId: String, taskId: String): JsonObject {
         val t = own(userId, taskId)
         synchronized(t) {
