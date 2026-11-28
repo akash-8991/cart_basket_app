@@ -1,5 +1,6 @@
 package com.smartcart.server.stubs
 
+import com.smartcart.server.history.OrderInsights
 import com.smartcart.server.comparison.ComparisonEngine
 import com.smartcart.server.comparison.EngineInput
 import com.smartcart.server.comparison.Fees
@@ -31,6 +32,7 @@ import java.security.SecureRandom
 import java.time.Clock
 import java.time.Duration
 import java.time.Instant
+import java.time.YearMonth
 import java.time.temporal.ChronoUnit
 import java.util.Base64
 import java.util.concurrent.ConcurrentHashMap
@@ -258,14 +260,62 @@ class Phase4Stubs(
 
     // ------------------------------------------------------------------ dashboard & recommendations
 
-    fun dashboard(): JsonObject = fixture("dashboard/summary.success.json")
+    // Once a person has synced orders (CR-007), the dashboard and suggestions are worked out from them (D-036);
+    // until then, the sample figures (development). Category cards and recent comparisons stay sample data.
+    private val dismissed = ConcurrentHashMap.newKeySet<String>() // "<user>:<recommendation>"
 
-    fun monthly(): JsonObject = fixture("dashboard/monthly.json")
+    private fun synced(userId: String): List<OrderInsights.O>? = history.uploaded(userId)?.map(OrderInsights::parse)
 
-    fun recommendations(category: String?): JsonObject {
+    private fun categoryTitles(): (String) -> String {
+        val cards = fixture("dashboard/summary.success.json")["categories"]!!.jsonArray.map { it.jsonObject }
+        return { c -> cards.firstOrNull { it.str("category") == c }?.str("title") ?: c }
+    }
+
+    private fun suggestions(userId: String, orders: List<OrderInsights.O>): List<JsonObject> =
+        OrderInsights.suggestions(orders, clock.instant()).filter { "$userId:${it.str("recommendation_id")}" !in dismissed }
+
+    fun dashboard(userId: String, month: String?): JsonObject {
+        val base = fixture("dashboard/summary.success.json")
+        val orders = synced(userId) ?: return base
+        val now = clock.instant()
+        val currency = base.str("currency")!!
+        val months = OrderInsights.availableMonths(orders, now)
+        val m = month?.let { runCatching { YearMonth.parse(it) }.getOrNull() }?.takeIf { it in months } ?: months.last()
+        val titles = categoryTitles()
+        val kpis = OrderInsights.kpis(orders, m, now, currency)
+        val previous = m.minusMonths(1).takeIf { it >= months.first() }?.let { OrderInsights.kpis(orders, it, now, currency) }
+        val (providerSplit, categorySplit) = OrderInsights.splits(orders, m, currency, titles)
+        return base.with("month", m.toString())
+            .with("available_months", JsonArray(months.map { JsonPrimitive(it.toString()) }))
+            .with("kpis", kpis.json())
+            .with("previous_kpis", previous?.json() ?: JsonNull)
+            .with("delta_vs_previous", OrderInsights.delta(kpis, previous))
+            .with("provider_split", providerSplit)
+            .with("category_split", categorySplit)
+            .with("freshness", OrderInsights.freshness(history.lastUploaded(userId), now))
+            .with("suggestions_preview", JsonArray(suggestions(userId, orders).take(2)))
+    }
+
+    fun monthly(userId: String, from: String?, to: String?, provider: String?, category: String?): JsonObject {
+        val all = synced(userId) ?: return fixture("dashboard/monthly.json")
+        val now = clock.instant()
+        val orders = all.filter { (provider == null || it.provider == provider) && (category == null || it.category == category) }
+        val lo = from?.let(YearMonth::parse)
+        val hi = to?.let(YearMonth::parse)
+        val months = OrderInsights.availableMonths(all, now).filter { (lo == null || it >= lo) && (hi == null || it <= hi) }
+        val titles = categoryTitles()
+        val currency = fixture("dashboard/summary.success.json").str("currency")!!
+        return JsonObject(mapOf("currency" to JsonPrimitive(currency), "months" to JsonArray(months.map { OrderInsights.month(orders, it, now, currency, titles) })))
+    }
+
+    fun recommendations(userId: String, category: String?): JsonObject {
         val list = fixture("recommendations/list.json")
-        if (category == null) return list
-        return list.with("recommendations", JsonArray(list["recommendations"]!!.jsonArray.filter { it.jsonObject.str("category") == category }))
+        val mine = synced(userId)?.let { JsonArray(suggestions(userId, it)) } ?: list["recommendations"]!!.jsonArray
+        return list.with("recommendations", JsonArray(mine.filter { category == null || it.jsonObject.str("category") == category }))
+    }
+
+    fun recommendationFeedback(userId: String, recommendationId: String, useful: Boolean) {
+        if (!useful) dismissed += "$userId:$recommendationId"
     }
 
     private companion object {

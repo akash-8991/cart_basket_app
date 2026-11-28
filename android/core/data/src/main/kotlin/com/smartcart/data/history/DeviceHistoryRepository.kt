@@ -70,6 +70,7 @@ class DeviceHistoryRepository(
     private val scope: CoroutineScope,
     private val server: HistoryServer? = null,
     private val timing: RunnerTiming = RunnerTiming(),
+    private val clock: java.time.Clock = java.time.Clock.systemUTC(),
 ) : HistoryRepository {
 
     private class Run(val fields: Set<ImportField>, val onServer: Boolean, val bound: List<ProviderKey>) {
@@ -96,6 +97,17 @@ class DeviceHistoryRepository(
     /** Local IDs of orders that were also synced to the person's account. */
     private val synced = ConcurrentHashMap.newKeySet<String>()
     private val localSalt = b64(24)
+
+    /** When the person last saved an import on this phone; null if they never have. */
+    @Volatile var lastImportedAt: Instant? = null
+        private set
+
+    private val _changes = MutableStateFlow(0)
+    /** Counts changes to the orders kept on this phone (saved, deleted, forgotten). */
+    val changes: kotlinx.coroutines.flow.StateFlow<Int> = _changes
+
+    /** True once orders read on this phone have been kept: the dashboard and suggestions then come from them (D-036). */
+    val hasImportedOrders: Boolean get() = imported.isNotEmpty()
 
     private fun localId(provider: ProviderKey, providerOrderId: String) = "loc_" + HistoryReports.sourceRef(localSalt, provider, providerOrderId).take(24)
 
@@ -197,6 +209,8 @@ class DeviceHistoryRepository(
         val keptOrders = kept.flatMap { (p, orders) -> orders.mapNotNull { o -> toOrder(p, o, run.fields)?.let { o to it } } }
         saved.update { it + keptOrders.map { (_, o) -> o.orderId to o } }
         imported += kept.keys
+        if (kept.isNotEmpty()) lastImportedAt = clock.instant()
+        _changes.update { it + 1 }
 
         val notes = HashMap<ProviderKey, String>()
         if (run.onServer) {
@@ -243,6 +257,7 @@ class DeviceHistoryRepository(
     override suspend fun deleteOrder(orderId: String): ApiResult<Unit> {
         val order = saved.value[orderId] ?: return base.deleteOrder(orderId)
         saved.update { it - orderId }
+        _changes.update { it + 1 }
         if (!synced.remove(orderId)) return ApiResult.Success(Unit)
         // The synced copy goes too. The server never had the provider's order ID, so it's found by app, date and total.
         val s = server ?: return ApiResult.Success(Unit)
@@ -261,6 +276,8 @@ class DeviceHistoryRepository(
         saved.value = emptyMap()
         imported.clear()
         synced.clear()
+        lastImportedAt = null
+        _changes.update { it + 1 }
     }
 
     // ------------------------------------------------------------------ helpers

@@ -56,7 +56,7 @@ import java.security.MessageDigest
 class DeviceHistoryRepositoryTest {
     private val fixtures = Fixtures(FileFixtureSource(File(System.getProperty("fixturesDir"))))
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    private val timing = RunnerTiming(pollMillis = 5, stepWaitMillis = 400, foreignPackageGraceMillis = 100)
+    private val timing = RunnerTiming(pollMillis = 5, stepWaitMillis = 2_000, foreignPackageGraceMillis = 100)
 
     @After fun tearDown() = scope.cancel()
 

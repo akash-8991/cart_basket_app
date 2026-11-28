@@ -60,6 +60,8 @@ interface AuthRepository {
 interface DashboardRepository {
     suspend fun summary(month: String? = null): ApiResult<DashboardSummary>
     suspend fun monthly(from: String, to: String, provider: ProviderKey? = null, category: Category? = null): ApiResult<MonthlyMetrics>
+    /** Emits when the figures may have changed (e.g. orders were imported on this phone), so a shown dashboard reloads. */
+    fun changes(): kotlinx.coroutines.flow.Flow<Unit> = kotlinx.coroutines.flow.emptyFlow()
 }
 
 interface ProviderRepository {

@@ -75,6 +75,7 @@ class HistoryImports(
     private val sessions = ConcurrentHashMap<String, Session>()                    // "<user>:<session>"
     private val orders = ConcurrentHashMap<String, LinkedHashMap<String, JsonObject>>() // user → order ID → order
     private val byRef = ConcurrentHashMap<String, String>()                         // keyed source_ref → order ID
+    private val lastUpload = ConcurrentHashMap<String, Instant>()                   // user → when orders last arrived
 
     private fun b64(n: Int) = Base64.getUrlEncoder().withoutPadding().encodeToString(ByteArray(n).also(random::nextBytes))
     private fun limit(key: String, max: Int, window: Duration) {
@@ -176,6 +177,7 @@ class HistoryImports(
             if (amounts.any { it.amountMinor !in 0..10_000_000L || it.currency.length != 3 }) bad("orders.total")
         }
         val mine = orders.getOrPut(s.userId) { LinkedHashMap() }
+        lastUpload[s.userId] = clock.instant()
         b.orders.forEach { o ->
             // Duplicates by a keyed hash of the phone's salted reference; the provider order ID never arrives.
             val ref = secrets.hmacHex("history-ref", "${s.userId}|${o.sourceRef}")
@@ -213,6 +215,9 @@ class HistoryImports(
     /** The person's uploaded orders, newest first; null when they have none. */
     fun uploaded(userId: String): List<JsonObject>? =
         orders[userId]?.values?.toList()?.takeIf { it.isNotEmpty() }?.sortedByDescending { it["ordered_at"].toString() }
+
+    /** When the person's orders last arrived; null if they never synced any. */
+    fun lastUploaded(userId: String): Instant? = lastUpload[userId]
 
     /** Deletes one of the person's uploaded orders; false if they have no such order. */
     fun delete(userId: String, orderId: String): Boolean = orders[userId]?.remove(orderId) != null

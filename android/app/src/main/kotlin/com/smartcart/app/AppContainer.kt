@@ -51,6 +51,8 @@ import com.smartcart.data.device.DeviceCartTaskRepository
 import com.smartcart.data.device.DeviceComparisonRepository
 import com.smartcart.data.device.RoutingCartTaskRepository
 import com.smartcart.data.history.DeviceHistoryRepository
+import com.smartcart.data.history.OrderDashboardRepository
+import com.smartcart.data.history.OrderRecommendationRepository
 import com.smartcart.data.http.HttpHistoryServer
 import com.smartcart.data.address.AddressStore
 import com.smartcart.data.address.InMemoryAddressStore
@@ -100,7 +102,6 @@ class AppContainer(
     }
 
     val auth: AuthRepository = httpAuth ?: FakeAuthRepository(fixtures, mock, tokens)
-    val dashboard: DashboardRepository = FakeDashboardRepository(fixtures, mock)
     /** Current consent-text version from GET /v1/config; grants are recorded against it (CR-003 §3). */
     @Volatile var consentVersion: String = PolicyVersions.CONSENT
         private set
@@ -131,7 +132,14 @@ class AppContainer(
     val history: HistoryRepository = FakeHistoryRepository(fixtures, mock, providers, scope).let { base ->
         testStore?.let { DeviceHistoryRepository(base, it, providers, account, scope, server = api?.let(::HttpHistoryServer)) } ?: base
     }
-    val recommendations: RecommendationRepository = FakeRecommendationRepository(fixtures, mock)
+    // Phase 4.6 (D-036): once orders read on this phone are kept, the dashboard and suggestions are worked out from them.
+    private val deviceHistory = history as? DeviceHistoryRepository
+    val recommendations: RecommendationRepository = FakeRecommendationRepository(fixtures, mock).let { base ->
+        deviceHistory?.let { OrderRecommendationRepository(base, it) } ?: base
+    }
+    val dashboard: DashboardRepository = FakeDashboardRepository(fixtures, mock).let { base ->
+        deviceHistory?.let { h -> OrderDashboardRepository(base, h, recommendations as OrderRecommendationRepository) } ?: base
+    }
 
     val notifier: Notifier? = context?.let { Notifier(it.applicationContext, notificationPrefs) }
 

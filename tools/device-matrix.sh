@@ -64,6 +64,9 @@ for ENTRY in "${ENTRIES[@]}"; do
   EMU_PID=$!
   if ! wait_for_boot; then log "API $API $DEVICE: boot timed out"; echo "boot-timeout" > "$DEST/status"; kill "$EMU_PID" 2>/dev/null; continue; fi
   for k in window_animation_scale transition_animation_scale animator_duration_scale; do "$ADB" -s "$SERIAL" shell settings put global $k 0; done
+  # A system app that stops responding on a busy emulator (seen: Pixel Launcher on API 34) puts an
+  # "isn't responding" dialog over everything, and the automation rightly halts on it. Test devices don't show them.
+  "$ADB" -s "$SERIAL" shell settings put global hide_error_dialogs 1
   "$ADB" -s "$SERIAL" shell svc power stayon true
   "$ADB" -s "$SERIAL" shell input keyevent 82
   "$ADB" -s "$SERIAL" shell settings put system font_scale 1.0

@@ -95,6 +95,16 @@ class OnDeviceHistoryJourneyTest {
         assertEquals(4, kept.size)
         assertTrue(kept.all { it.orderId.startsWith("loc_") && it.locationLabel == null })
 
+        // S-HOME-01 (D-036): the dashboard is now worked out from these orders, and home shows it without a restart.
+        val summary = runBlocking { (c.dashboard.summary() as ApiResult.Success).value }
+        assertEquals(com.smartcart.model.FreshnessStatus.FRESH, summary.freshness.status)
+        scrollTo("Up to date")
+        // The KPI tile is one merged node: "Total orders", then the figure.
+        val tile = hasText(s(R.string.kpi_total_orders)) and hasText(summary.kpis.totalOrders.toString())
+        compose.waitUntil(20_000) { compose.onAllNodes(tile).fetchSemanticsNodes().isNotEmpty() }
+        compose.waitForIdle()
+        Device.screenshot("history-03-home")
+
         // S-HIST-04, via Settings → Privacy: the orders that were read.
         compose.onNode(hasContentDescription(s(R.string.home_cd_settings))).performClick()
         compose.clickable(s(R.string.set_privacy)).performScrollTo().performClick()
@@ -102,6 +112,6 @@ class OnDeviceHistoryJourneyTest {
         compose.clickable(s(R.string.privacy_view_orders)).performScrollTo().performClick()
         compose.waitForText(s(R.string.orders_title))
         scrollTo(s(R.string.order_item, "Toned milk 1 L", 2))
-        Device.screenshot("history-03-orders")
+        Device.screenshot("history-04-orders")
     }
 }

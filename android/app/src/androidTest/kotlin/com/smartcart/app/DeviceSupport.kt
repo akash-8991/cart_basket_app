@@ -169,11 +169,17 @@ fun ComposeTestRule.registerToHome(shots: Boolean = false) {
 
 /** The grocery chat → clarification → comparison part of [registerAndCompareGroceries], from home. */
 private fun ComposeTestRule.compareGroceriesFromHome(scenario: ActivityScenario<MainActivity>, shots: Boolean) {
-    onNode(hasScrollToNodeAction()).performScrollToNode(hasText(Device.str(R.string.category_grocery)))
-    clickable(Device.str(R.string.category_grocery)).performClick()
+    // A tap on the category card is occasionally lost on older emulators (seen on API 30); tap again if the chat
+    // hasn't opened.
+    val send = hasContentDescription(Device.str(R.string.chat_send))
+    for (attempt in 1..3) {
+        onNode(hasScrollToNodeAction()).performScrollToNode(hasText(Device.str(R.string.category_grocery)))
+        clickable(Device.str(R.string.category_grocery)).performClick()
+        if (runCatching { waitFor(send, timeoutMs = 7_000) }.isSuccess) break
+    }
 
     // Chat → clarification → cart draft
-    waitFor(hasContentDescription(Device.str(R.string.chat_send)))
+    waitFor(send)
     onNode(hasSetTextAction()).performTextInput("Milk, brown bread, eggs and bananas")
     // Send stays disabled until the chat session exists; tapping it earlier would do nothing.
     waitFor(hasContentDescription(Device.str(R.string.chat_send)) and isEnabled())

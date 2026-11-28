@@ -100,7 +100,11 @@ class HomeViewModel(private val repo: DashboardRepository, private val analytics
     val state: StateFlow<Load<DashboardSummary>> = _state
     private var month: String? = null
 
-    init { load() }
+    init {
+        load()
+        // Orders imported (or deleted) elsewhere in the app change the figures; reload while home is kept.
+        viewModelScope.launch { repo.changes().collect { load() } }
+    }
 
     fun load(m: String? = month) {
         month = m

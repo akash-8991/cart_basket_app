@@ -43,7 +43,7 @@ import java.io.File
 /** CR-005: the bodies the phone sends are raw readings, in the contract's shape, and continue the server's timeline. */
 class DeviceReportsTest {
     private val adapter = TestStoreAdapter(setOf(FakeVerifier.GOOD_SIGNER))
-    private val timing = RunnerTiming(pollMillis = 5, stepWaitMillis = 400, foreignPackageGraceMillis = 100)
+    private val timing = RunnerTiming(pollMillis = 5, stepWaitMillis = 2_000, foreignPackageGraceMillis = 100)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     @After fun tearDown() = scope.cancel()

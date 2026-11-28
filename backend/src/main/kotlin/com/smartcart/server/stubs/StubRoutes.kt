@@ -329,27 +329,25 @@ fun Route.stubRoutes(s: Services) = authenticate(AUTH_USER) {
     get("/v1/dashboard/summary") {
         call.stubsOrUnavailable(s)
         call.request.queryParameters["month"]?.let { if (!YEAR_MONTH.matches(it)) bad("month", "invalid_format") }
-        call.user()
-        call.respondJson(HttpStatusCode.OK, st.dashboard().toString())
+        call.respondJson(HttpStatusCode.OK, st.dashboard(call.user().userId, call.request.queryParameters["month"]).toString())
     }
     get("/v1/dashboard/monthly") {
         call.stubsOrUnavailable(s)
         listOf("from", "to").forEach { k -> call.request.queryParameters[k]?.let { if (!YEAR_MONTH.matches(it)) bad(k, "invalid_format") } }
         provider(call.request.queryParameters["provider"], "provider")
         call.request.queryParameters["category"]?.let { if (it !in CATEGORIES) bad("category") }
-        call.user()
-        call.respondJson(HttpStatusCode.OK, st.monthly().toString())
+        val q = call.request.queryParameters
+        call.respondJson(HttpStatusCode.OK, st.monthly(call.user().userId, q["from"], q["to"], q["provider"], q["category"]).toString())
     }
     get("/v1/recommendations") {
         call.stubsOrUnavailable(s)
         val c = call.request.queryParameters["category"]?.also { if (it !in CATEGORIES) bad("category") }
-        call.user()
-        call.respondJson(HttpStatusCode.OK, st.recommendations(c).toString())
+        call.respondJson(HttpStatusCode.OK, st.recommendations(call.user().userId, c).toString())
     }
     post("/v1/recommendations/{recommendationId}/feedback") {
         call.stubsOrUnavailable(s)
-        call.receive<RecommendationFeedback>()
-        call.user()
+        val f = call.receive<RecommendationFeedback>()
+        st.recommendationFeedback(call.user().userId, call.parameters["recommendationId"]!!, f.useful)
         call.respond(HttpStatusCode.NoContent)
     }
 }

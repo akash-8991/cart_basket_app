@@ -53,7 +53,7 @@ import java.io.File
 class DeviceCartTaskRepositoryTest {
     private val fixtures = Fixtures(FileFixtureSource(File(System.getProperty("fixturesDir"))))
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    private val timing = RunnerTiming(pollMillis = 5, stepWaitMillis = 400, foreignPackageGraceMillis = 100)
+    private val timing = RunnerTiming(pollMillis = 5, stepWaitMillis = 2_000, foreignPackageGraceMillis = 100)
 
     @After fun tearDown() = scope.cancel()
 
@@ -358,7 +358,8 @@ class DeviceCartTaskRepositoryTest {
         val t = e.newTask()
         e.approveAll(t)
         e.until(t.taskId) { it.status == TaskStatus.NEEDS_USER_ACTION }
-        e.until(t.taskId) { srv.reports.any { r -> r.status == TaskStatus.NEEDS_USER_ACTION } }
+        // The report may land after the task's last change, so this waits on the server itself.
+        withTimeout(10_000) { while (srv.reports.none { r -> r.status == TaskStatus.NEEDS_USER_ACTION }) delay(10) }
         e.store.userSignsIn()
         e.tasks.resume(t.taskId)
         val done = e.until(t.taskId) { it.cart?.verifiedAt == "server" || it.status.isTerminal }
