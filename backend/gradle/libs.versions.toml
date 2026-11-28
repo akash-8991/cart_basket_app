@@ -15,7 +15,7 @@ javaJwt = "4.6.2"
 jsonSchema = "1.5.9"
 jackson = "2.20.0"
 embeddedPostgres = "2.2.3"
-embeddedPostgresBinaries = "16.16.0"
+embeddedPostgresBinaries = "19.0.0"
 junit = "5.14.4"
 anthropic = "3.8.0"
 
