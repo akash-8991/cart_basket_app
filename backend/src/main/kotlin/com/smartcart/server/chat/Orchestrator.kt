@@ -7,13 +7,21 @@ import kotlinx.serialization.Serializable
 /** Masks contact and payment details before chat text is stored or sent to a model (data-classification.md). */
 object Redactor {
     private val email = Regex("[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}")
-    private val card = Regex("\\b(?:\\d[ -]?){13,19}\\b")
+    private val card = Regex("\\b\\d(?:[ -]?\\d){12,18}\\b")
     private val phone = Regex("(?<!\\d)(?:\\+?91[ -]?)?[6-9]\\d{4}[ -]?\\d{5}(?!\\d)")
+    // Payment, UPI and OTP data is never collected (data-classification.md), even when someone types it in:
+    // the value after "OTP", "PIN", "CVV", "password" and the like is masked. Found by the 4.7 smoke set.
+    private val code = Regex(
+        "(?i)\\b(otp|one[- ]time (?:password|code)|verification code|upi pin|pin|cvv)\\b(\\s*(?:is|=|:|-)?\\s*)((?=[^\\s,;]*\\d)[^\\s,;]{3,})",
+    )
+    private val password = Regex("(?i)\\b(password|passcode)\\b(\\s*(?:is|=|:)\\s*)([^\\s,;]+)")
 
     fun redact(text: String): String = text
         .replace(email, "[email]")
         .replace(card, "[number]")
         .replace(phone, "[phone]")
+        .replace(code) { m -> m.groupValues[1] + m.groupValues[2] + "[secret]" }
+        .replace(password) { m -> m.groupValues[1] + m.groupValues[2] + "[secret]" }
 }
 
 /** A clarification the assistant is waiting on, kept in the session state between turns. */

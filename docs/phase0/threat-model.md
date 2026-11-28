@@ -26,7 +26,7 @@ User ID, email, password-derived material, refresh tokens and device sessions, o
 | A-02 | Account enumeration via recovery | High | Uniform responses (fixtures enforce identical bodies), throttling | Contract test: identical body for registered/unregistered (P0 fixture, P3 test) |
 | A-03 | Refresh-token replay on another device | Critical | Rotation + family revocation on reuse, device binding | Integration test (P3) |
 | A-04 | Claude key extracted from APK | Critical | Key never in client; CI secret scan of APK and repo | APK string scan in CI (P1 onward) |
-| A-05 | Prompt injection in product/order text | High | Untrusted-data delimiting, output schema, deterministic authority | Red-team eval set (P5) |
+| A-05 | Prompt injection in product/order text | High | Untrusted-data delimiting, output schema, deterministic authority; output carrying redacted data or quoting the instructions is refused | Red-team eval set (P5); smoke set (P4.7): `PromptInjectionSmokeTest` (obedient model, no model), `LiveClaudeSmokeTest` (live, `tools/ai-live-smoke.sh`), `GatewaySafetyTest` |
 | A-06 | Silent cart mutation | Critical | Per-task approval, risk-levelled checkpoints, visible timeline, emergency stop | UI tests (P1), runtime tests (P4), `TaskThreatsTest` a06_* (P4.5) |
 | A-07 | Wrong provider / wrong cart | High | Comparison snapshot linked to task, explicit switch confirmation, cart verification | UI tests (P1), E2E (P4), `TaskThreatsTest` a07_* (P4.5) |
 | A-08 | Handoff link replay | High | One-time nonce, ≤10 min TTL, package binding | Contract + integration (P3), `TaskThreatsTest` a08_* (P4.5), `Cr006Test` and `Cr006UiTest` (single use end to end, uniform refusals) |

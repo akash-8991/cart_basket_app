@@ -30,7 +30,7 @@ class ModelUnavailable(reason: String) : RuntimeException(reason)
  */
 class AnthropicIntentModel(
     private val model: String = "claude-opus-5-5",
-    private val client: AnthropicClient = AnthropicOkHttpClient.fromEnv(),
+    private val client: AnthropicClient = liveClient(),
 ) : IntentModel {
     private val schema: Map<String, Any?> = ObjectMapper().readValue(
         AnthropicIntentModel::class.java.getResourceAsStream("/contracts/claude/intent-extraction.output.schema.json"),
@@ -40,7 +40,7 @@ class AnthropicIntentModel(
     override fun extract(input: IntentInput): String {
         val params = MessageCreateParams.builder()
             .model(model)
-            .maxTokens(2000L)
+            .maxTokens(4000L) // thinking is always on for this model; low effort keeps it short
             .system(SYSTEM_PROMPT)
             .outputConfig(
                 OutputConfig.builder()
@@ -51,11 +51,27 @@ class AnthropicIntentModel(
             .addUserMessage(userContent(input))
             .build()
         val response = client.messages().create(params)
-        if (response.stopReason().orElse(null) == StopReason.REFUSAL) throw ModelUnavailable("refusal")
+        when (response.stopReason().orElse(null)) {
+            StopReason.REFUSAL -> throw ModelUnavailable("refusal")
+            StopReason.MAX_TOKENS -> throw ModelUnavailable("max_tokens") // cut-off JSON is never parsed
+            else -> {}
+        }
         return response.content().mapNotNull { it.text().orElse(null)?.text() }.joinToString("").ifBlank { throw ModelUnavailable("empty") }
     }
 
     companion object {
+        /**
+         * The key comes from ANTHROPIC_API_KEY only. A chat turn can't wait long: the call gives up after
+         * [TIMEOUT] (each try) and retries twice on connection errors, 429 and 5xx; after that the
+         * deterministic path answers.
+         */
+        val TIMEOUT: java.time.Duration = java.time.Duration.ofSeconds(20)
+
+        fun liveClient(): AnthropicClient {
+            check(!System.getenv("ANTHROPIC_API_KEY").isNullOrBlank()) { "SMARTCART_AI_LIVE=true needs ANTHROPIC_API_KEY in the server's environment" }
+            return AnthropicOkHttpClient.builder().fromEnv().timeout(TIMEOUT).maxRetries(2).build()
+        }
+
         // Instructions are fixed; everything from the user travels inside <user_message> as data.
         val SYSTEM_PROMPT = """
             You extract shopping and ride intents for SmartCart, an Android assistant that prepares carts in other apps.

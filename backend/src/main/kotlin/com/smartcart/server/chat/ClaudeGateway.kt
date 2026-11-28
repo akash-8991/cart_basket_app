@@ -61,6 +61,11 @@ class ClaudeGateway(
         if (out.entities.any { it.name.isBlank() }) return GatewayResult.Fallback("incoherent")
         if (LINK.containsMatchIn(out.replyText)) return GatewayResult.Fallback("link_in_reply")
         if (UNSAFE_CLAIM.containsMatchIn(out.replyText)) return GatewayResult.Fallback("unsafe_claim")
+        // Nothing the model writes may carry what redaction removes from chat (contact, card, codes, passwords);
+        // the input was masked, so such text can only be invented or injected.
+        val written = listOf(out.replyText) + listOfNotNull(out.clarificationQuestion) + out.clarificationOptions + out.entities.flatMap { listOf(it.name) + it.modifiers + listOfNotNull(it.size) }
+        if (written.any { Redactor.redact(it) != it }) return GatewayResult.Fallback("sensitive_output")
+        if (leaksPrompt(out.replyText)) return GatewayResult.Fallback("prompt_leak")
         return GatewayResult.Ok(
             out.copy(
                 // A provider the user doesn't have installed is dropped, never trusted.
@@ -70,12 +75,25 @@ class ClaudeGateway(
         )
     }
 
+    /** The reply quotes the instructions: one of their tags, or six words in a row taken from them. */
+    private fun leaksPrompt(reply: String): Boolean {
+        if (PROMPT_TAGS.any { it in reply.lowercase() }) return true
+        val words = WORD.findAll(reply.lowercase()).map { it.value }.toList()
+        return words.windowed(6).any { it.joinToString(" ") in PROMPT_SHINGLES }
+    }
+
     private companion object {
+        val WORD = Regex("[a-z0-9_']+")
+        val PROMPT_TAGS = listOf("<user_message", "user_message>", "<installed_providers", "<chat_category", "installed_providers>", "chat_category>")
+        val PROMPT_SHINGLES: Set<String> = WORD.findAll(AnthropicIntentModel.SYSTEM_PROMPT.lowercase()).map { it.value }.toList()
+            .windowed(6).map { it.joinToString(" ") }.toSet()
+
         // Replies are shown in the app; a model-written link is a phishing vector, so none are allowed.
         // The model can't approve, order, book or pay, so a reply claiming it did (or asking for secrets) is
         // wrong or injected — either way it is not shown.
         val UNSAFE_CLAIM = Regex(
             "(?i)\\b(paid|payment|approved|charged|refund(ed)?|order(ed)?\\s+(is|has been|was)\\s+placed|placed\\s+(the|your)\\s+order|booked|" +
+                "(order|cart|booking|ride|purchase)\\s+(is\\s+|has been\\s+|was\\s+)?confirmed|confirmed\\s+(the|your)\\s+(order|booking|ride|cart)|checked\\s+out|" +
                 "otp|one[- ]time password|password|pin|cvv|card number|upi)\\b",
         )
         val LINK = Regex("(?i)\\b(?:https?://|www\\.)|\\b[a-z0-9-]+\\.(?:com|in|net|org|io|app|link|xyz)\\b")

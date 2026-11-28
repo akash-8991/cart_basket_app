@@ -61,7 +61,17 @@ psql -U smartcart -d smartcart -c "select recipient, template, params from email
 | `SMARTCART_ADMIN_TOKEN` | unset → no admin API | ≥ 32 chars. Enables the operator API under `/admin`. |
 | `SMARTCART_REQUIRE_PROVIDER_APPROVAL` | `false` in dev, else `true` | Providers need an approval record to be `enabled` (D-021). Cannot be `false` in `prod`. |
 | `SMARTCART_FLAG_CACHE_SECONDS` | `5` | Longest time an instance serves a stale flag. |
-| `SMARTCART_AI_LIVE` | `false` | Live Claude calls for chat intent extraction (D-022). Off until Phase 4; when on, the Anthropic SDK reads `ANTHROPIC_API_KEY` from the server environment. Off → a deterministic stand-in model. |
+| `SMARTCART_AI_LIVE` | `false` | Live Claude calls for chat intent extraction (D-022, D-037). When on, `ANTHROPIC_API_KEY` must be in the server's environment (the server won't start without it); each call gives up after 20 s and retries twice, and any failure is answered by the deterministic path. Off → a deterministic stand-in model. |
+
+### Live Claude in development (Phase 4.7)
+
+```bash
+export ANTHROPIC_API_KEY=...          # from your own environment; never in the repo, a file or the app
+SMARTCART_AI_LIVE=true ./gradlew run  # chat now calls claude-opus-5-5 for intent extraction
+tools/ai-live-smoke.sh                # the prompt-injection smoke set against the live model (17 calls)
+```
+
+A chat turn uses the model only with `chat.ai.enabled` on, the person's AI-processing consent, and within their daily budget (200 calls). Turning `chat.ai.enabled` off through the operator API sends everyone to the deterministic path at once.
 
 ### Operator API (feature flags, kill switches, provider approvals)
 
