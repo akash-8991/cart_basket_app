@@ -63,7 +63,20 @@ class FakeStore(
             n("store_title", text = "SmartCart Test Store"),
             n("store_delivery_fee", text = "Delivery fee ${rupees(DELIVERY_FEE)}"),
             n("store_fee_note", text = "No packaging, platform or small-cart fees. Prices include taxes."),
-        ) + searchBar()
+        ) + searchBar() + n("open_orders", text = "Your orders", onClick = {
+            later { screen = when (scenario) { "history_login" -> "login"; "history_redesign" -> "orders_v2"; else -> "orders" } }
+        })
+        "orders" -> listOf(n("orders_title", text = "Your orders"), n("orders_list")) + PAST_ORDERS.flatMap { o ->
+            listOf(n("order_ref", text = "Order #${o.ref}"), n("order_date", text = o.date), n("order_status", text = o.status)) +
+                o.items.flatMap { (name, q) -> listOf(n("order_item_name", text = name), n("order_item_qty", text = "× $q"), n("order_item_price", text = rupees(catalog.getValue(name) * q))) } +
+                listOf(
+                    n("order_total", text = rupees(o.items.sumOf { (name, q) -> catalog.getValue(name) * q } + DELIVERY_FEE)),
+                    n("order_label", text = o.label),
+                    n("order_address", text = o.address),
+                    n("order_payment", text = o.payment),
+                )
+        }
+        "orders_v2" -> listOf(n(text = "Past purchases"), n(text = "Your order history has moved."))
         "redesign" -> listOf(n("store_title", text = "SmartCart Test Store"), n("query_input", hint = "What are you looking for?", editable = true))
         "results" -> searchBar() + n("results_list") + (if (results.isEmpty()) listOf(n("no_results", text = "No results")) else results.flatMap { row(it) })
         "dialog" -> listOf(UiNode(id = "android:id/alertTitle", text = "Turn on notifications?"), UiNode(id = "android:id/button1", text = "Allow", clickable = true))
@@ -137,6 +150,20 @@ class FakeStore(
         return true
     }
 }
+
+class PastOrder(val ref: String, val date: String, val status: String, val items: List<Pair<String, Int>>, val label: String, val address: String, val payment: String)
+
+/** The same fictional orders as the real Test Store's "Your orders" screen (Phase 4.6). */
+val PAST_ORDERS = listOf(
+    PastOrder("TS-1004", "2026-11-26 19:05", "Delivered", listOf("Toned milk 1 L" to 2, "Eggs 12 pack" to 1), "Home",
+        "Flat 4B, Lake View Apartments, 12 MG Road, Bengaluru 560001 · +91 98765 43210", "Paid with UPI ••••1234"),
+    PastOrder("TS-1003", "2026-11-22 08:40", "Refunded", listOf("Bananas 6 pcs" to 2), "Work",
+        "4th floor, Tech Park, Outer Ring Road, Bengaluru 560103 · +91 98765 43210", "Paid with card ••••4242"),
+    PastOrder("TS-1002", "2026-11-18 21:15", "Cancelled", listOf("Brown bread 400 g" to 1), "Home",
+        "Flat 4B, Lake View Apartments, 12 MG Road, Bengaluru 560001 · +91 98765 43210", "Not charged"),
+    PastOrder("TS-1001", "2026-11-12 07:30", "Delivered", listOf("Toned milk 500 ml" to 3, "Brown bread 400 g" to 1), "Home",
+        "Flat 4B, Lake View Apartments, 12 MG Road, Bengaluru 560001 · +91 98765 43210", "Paid with UPI ••••1234"),
+)
 
 /** The delivery fee both Test Stores state (₹5.00). */
 const val DELIVERY_FEE = 500L

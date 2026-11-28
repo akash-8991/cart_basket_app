@@ -3,6 +3,19 @@
     <item name="store_title" type="id" />
     <item name="store_delivery_fee" type="id" />
     <item name="store_fee_note" type="id" />
+    <item name="open_orders" type="id" />
+    <item name="orders_title" type="id" />
+    <item name="orders_list" type="id" />
+    <item name="order_ref" type="id" />
+    <item name="order_date" type="id" />
+    <item name="order_status" type="id" />
+    <item name="order_item_name" type="id" />
+    <item name="order_item_qty" type="id" />
+    <item name="order_item_price" type="id" />
+    <item name="order_total" type="id" />
+    <item name="order_label" type="id" />
+    <item name="order_address" type="id" />
+    <item name="order_payment" type="id" />
     <item name="search_box" type="id" />
     <item name="query_input" type="id" />
     <item name="search_go" type="id" />

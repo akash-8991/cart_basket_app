@@ -132,3 +132,7 @@ data class HistoryBatch(
     val orders: List<UploadedOrder> = emptyList(),
     val importOutcome: ImportOutcome? = null,
 )
+
+/** Starts an import (startHistoryImport): the apps, the fields the person allowed, and where results are kept. */
+@Serializable
+data class ImportRequest(val providers: List<ProviderKey>, val fields: List<String>, val uploadMode: PrivacyMode)

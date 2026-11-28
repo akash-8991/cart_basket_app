@@ -1,5 +1,8 @@
 package com.smartcart.data.history
 
+import com.smartcart.automation.ParsedItem
+import com.smartcart.automation.ParsedOrder
+
 import com.smartcart.data.ApiJson
 import com.smartcart.model.AdapterRef
 import com.smartcart.model.Confidence

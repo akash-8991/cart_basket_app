@@ -7,6 +7,12 @@ import com.smartcart.automation.CartReading
 import com.smartcart.automation.ExecutableAction
 import com.smartcart.automation.FeeReading
 import com.smartcart.automation.OfferReading
+import com.smartcart.automation.ParsedItem
+import com.smartcart.automation.ParsedOrder
+import com.smartcart.model.Confidence
+import com.smartcart.model.OrderStatus
+import java.time.LocalDateTime
+import java.time.ZoneOffset
 import com.smartcart.automation.Hazard
 import com.smartcart.automation.ItemRequest
 import com.smartcart.automation.ScreenSnapshot
@@ -38,6 +44,7 @@ class TestStoreAdapter(override val trustedSigners: Set<String>) : Adapter {
     override val screens = listOf(
         ScreenSpec("payment", listOf(id("pay_title")), hazard = Hazard.PAYMENT),
         ScreenSpec("cart", listOf(id("cart_title"), id("cart_total"))),
+        ScreenSpec("orders", listOf(id("orders_title"), id("orders_list"))),
         ScreenSpec("results", listOf(id("search_box"), id("results_list"))),
         ScreenSpec("home", listOf(id("search_box"), id("store_title"))),
     )
@@ -49,7 +56,11 @@ class TestStoreAdapter(override val trustedSigners: Set<String>) : Adapter {
                 readFees(ctx.awaitScreen("home"))?.let(ctx::feesRead)
             }
             // In a cart plan SEARCH only checks the search screen is there; in a price check it looks one item up.
-            ActionType.SEARCH -> step.item?.let { lookUp(it, ctx) } ?: ctx.awaitScreen("home", "results")
+            ActionType.SEARCH -> when {
+                step.readsHistory -> readOrders(ctx)
+                step.item != null -> lookUp(step.item, ctx)
+                else -> ctx.awaitScreen("home", "results")
+            }
             ActionType.SELECT_ITEM -> add(step.item!!, ctx)
             ActionType.VERIFY_CART -> {
                 val s = ctx.awaitScreen("home", "results")
@@ -100,6 +111,58 @@ class TestStoreAdapter(override val trustedSigners: Set<String>) : Adapter {
         return FeeReading(deliveryFeeMinor = delivery, packagingFeeMinor = zero, platformFeeMinor = zero, smallCartFeeMinor = zero, taxesMinor = zero)
     }
 
+    /** History import (Phase 4.6): open "Your orders" and read them. */
+    private suspend fun readOrders(ctx: AdapterContext) {
+        val home = ctx.awaitScreen("home", "results")
+        ctx.tap(home, id("open_orders"))
+        ctx.historyRead(readHistory(ctx.awaitScreen("orders")))
+    }
+
+    /**
+     * The orders on the "Your orders" screen. Only these parts of each order are looked at: its reference, date,
+     * status, items (name, quantity, price), total and delivery label. The address, phone number and payment line
+     * shown with each order are never read (threat model A-10).
+     */
+    fun readHistory(screen: ScreenSnapshot): List<ParsedOrder> {
+        val wanted = setOf("order_ref", "order_date", "order_status", "order_item_name", "order_item_qty", "order_item_price", "order_total", "order_label")
+        val rows = screen.nodes.mapNotNull { n -> n.id?.removePrefix("$PACKAGE:id/")?.takeIf { it in wanted }?.let { it to n.text.orEmpty() } }
+        val orders = mutableListOf<MutableMap<String, Any?>>()
+        for ((k, text) in rows) {
+            if (k == "order_ref") { orders += mutableMapOf("ref" to text.removePrefix("Order #").trim(), "items" to mutableListOf<ParsedItem>()); continue }
+            val o = orders.lastOrNull() ?: continue
+            @Suppress("UNCHECKED_CAST") val items = o["items"] as MutableList<ParsedItem>
+            when (k) {
+                "order_date" -> o["date"] = text
+                "order_status" -> o["status"] = text
+                "order_item_name" -> items += ParsedItem(text, null, null)
+                "order_item_qty" -> items.lastOrNull()?.let { items[items.lastIndex] = it.copy(quantity = Regex("\\d+").find(text)?.value?.toIntOrNull()) }
+                "order_item_price" -> items.lastOrNull()?.let { items[items.lastIndex] = it.copy(amountMinor = parseRupeesMinor(text)) }
+                "order_total" -> o["total"] = parseRupeesMinor(text)
+                "order_label" -> o["label"] = text
+            }
+        }
+        return orders.map { o ->
+            @Suppress("UNCHECKED_CAST") val items = o["items"] as List<ParsedItem>
+            val date = (o["date"] as String?)?.let { runCatching { LocalDateTime.parse(it.replace(' ', 'T')).atOffset(IST).toInstant().toString() }.getOrNull() }
+            val status = (o["status"] as String?)?.let(::status)
+            val total = o["total"] as Long?
+            val complete = date != null && status != null && total != null && items.isNotEmpty() && items.all { it.quantity != null && it.amountMinor != null }
+            ParsedOrder(o["ref"] as String, date, status, total, items, (o["label"] as String?)?.take(40), if (complete) Confidence.HIGH else Confidence.MEDIUM)
+        }
+    }
+
+    private fun status(text: String): OrderStatus = when (text.trim().lowercase()) {
+        "placed" -> OrderStatus.PLACED
+        "confirmed" -> OrderStatus.CONFIRMED
+        "preparing" -> OrderStatus.PREPARING
+        "out for delivery" -> OrderStatus.OUT_FOR_DELIVERY
+        "delivered" -> OrderStatus.DELIVERED
+        "cancelled" -> OrderStatus.CANCELLED
+        "refunded" -> OrderStatus.REFUNDED
+        "partially refunded" -> OrderStatus.PARTIALLY_REFUNDED
+        else -> OrderStatus.UNKNOWN
+    }
+
     private suspend fun add(item: ItemRequest, ctx: AdapterContext) {
         var s = search(item, ctx)
         val add = Selector.Desc("Add ${item.name}")
@@ -125,5 +188,7 @@ class TestStoreAdapter(override val trustedSigners: Set<String>) : Adapter {
 
     companion object {
         const val PACKAGE = "com.smartcart.teststore"
+        /** The Test Store shows times in India Standard Time. */
+        private val IST: ZoneOffset = ZoneOffset.ofHoursMinutes(5, 30)
     }
 }

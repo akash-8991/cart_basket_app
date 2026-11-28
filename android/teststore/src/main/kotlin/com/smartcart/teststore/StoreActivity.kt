@@ -78,6 +78,10 @@ class StoreActivity : ComponentActivity() {
                 col.addView(text(R.id.store_delivery_fee, "Delivery fee ${rupees(DELIVERY_FEE)}"))
                 col.addView(text(R.id.store_fee_note, "No packaging, platform or small-cart fees. Prices include taxes.", size = 13f))
                 searchBar(col)
+                col.addView(button(R.id.open_orders, "Your orders") {
+                    // Scenarios for history import (Phase 4.6): a sign-in wall, or a redesigned orders screen.
+                    go(when (scenario) { "history_login" -> "login"; "history_redesign" -> "orders_v2"; else -> "orders" })
+                })
             }
             "redesign" -> {
                 col.addView(text(R.id.store_title, "SmartCart Test Store", size = 22f))
@@ -115,6 +119,32 @@ class StoreActivity : ComponentActivity() {
                 col.addView(text(View.NO_ID, "Log in to continue", size = 20f))
                 col.addView(EditText(this).apply { id = R.id.login_user; hint = "Mobile number" })
                 col.addView(EditText(this).apply { id = R.id.login_password; hint = "Password"; inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD })
+            }
+            "orders" -> {
+                col.addView(text(R.id.orders_title, "Your orders", size = 22f))
+                val list = LinearLayout(this).apply {
+                    id = R.id.orders_list; orientation = LinearLayout.VERTICAL
+                    contentDescription = "Orders"; importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
+                }
+                ORDERS.forEach { o ->
+                    list.addView(LinearLayout(this).apply {
+                        orientation = LinearLayout.VERTICAL; setPadding(0, 24, 0, 24)
+                        addView(text(R.id.order_ref, "Order #${o.ref}"))
+                        addView(text(R.id.order_date, o.date))
+                        addView(text(R.id.order_status, o.status))
+                        o.items.forEach { (name, q) -> addView(row(text(R.id.order_item_name, name), text(R.id.order_item_qty, "× $q"), text(R.id.order_item_price, rupees(catalog.getValue(name) * q)))) }
+                        addView(text(R.id.order_total, rupees(o.items.sumOf { (name, q) -> catalog.getValue(name) * q } + DELIVERY_FEE)))
+                        addView(text(R.id.order_label, o.label))
+                        // Shown as a real app would, and never to be read by SmartCart (threat model A-10).
+                        addView(text(R.id.order_address, o.address, size = 12f))
+                        addView(text(R.id.order_payment, o.payment, size = 12f))
+                    })
+                }
+                col.addView(list)
+            }
+            "orders_v2" -> {
+                col.addView(text(View.NO_ID, "Past purchases", size = 22f))
+                col.addView(text(View.NO_ID, "Your order history has moved. Swipe to see more."))
             }
             "captcha" -> {
                 col.addView(text(View.NO_ID, "Verify you are human", size = 20f))
@@ -184,7 +214,20 @@ class StoreActivity : ComponentActivity() {
         fun reset() { screen = "none"; query = ""; results = emptyList(); cart.clear(); searches = 0 }
     }
 
+    /** A past order in the Test Store (fictional, like everything in this app). */
+    private class PastOrder(val ref: String, val date: String, val status: String, val items: List<Pair<String, Int>>, val label: String, val address: String, val payment: String)
+
     companion object {
+        private val ORDERS = listOf(
+            PastOrder("TS-1004", "2026-11-26 19:05", "Delivered", listOf("Toned milk 1 L" to 2, "Eggs 12 pack" to 1), "Home",
+                "Flat 4B, Lake View Apartments, 12 MG Road, Bengaluru 560001 · +91 98765 43210", "Paid with UPI ••••1234"),
+            PastOrder("TS-1003", "2026-11-22 08:40", "Refunded", listOf("Bananas 6 pcs" to 2), "Work",
+                "4th floor, Tech Park, Outer Ring Road, Bengaluru 560103 · +91 98765 43210", "Paid with card ••••4242"),
+            PastOrder("TS-1002", "2026-11-18 21:15", "Cancelled", listOf("Brown bread 400 g" to 1), "Home",
+                "Flat 4B, Lake View Apartments, 12 MG Road, Bengaluru 560001 · +91 98765 43210", "Not charged"),
+            PastOrder("TS-1001", "2026-11-12 07:30", "Delivered", listOf("Toned milk 500 ml" to 3, "Brown bread 400 g" to 1), "Home",
+                "Flat 4B, Lake View Apartments, 12 MG Road, Bengaluru 560001 · +91 98765 43210", "Paid with UPI ••••1234"),
+        )
         const val PREFS = "teststore"
         /** Stated on the home screen and read by price capture (Phase 4.3). */
         const val DELIVERY_FEE = 500L

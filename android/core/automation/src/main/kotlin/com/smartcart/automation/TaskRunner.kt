@@ -47,6 +47,8 @@ data class RunState(
     /** Price checks (Phase 4.3): what each item's results said, and the fees the app states. */
     val offers: List<OfferReading> = emptyList(),
     val fees: FeeReading? = null,
+    /** History import (Phase 4.6): the orders read, if any. */
+    val history: List<ParsedOrder>? = null,
 )
 
 /** Timing knobs. Defaults suit real phones; tests shrink them. */
@@ -127,7 +129,7 @@ class TaskRunner(
         // Full-plan approval only (A-06): every step, and nothing else.
         if (approved != ids) throw Halted(Outcome.Blocked("Only the full plan you saw can be approved"))
         plan.actions.firstOrNull { it.action.risk == ActionRisk.PROHIBITED }?.let { throw Halted(Outcome.Blocked("“${it.action.description}” is never automated")) }
-        if (plan.purpose == ExecutablePlan.Purpose.PRICE_CHECK) {
+        if (plan.readOnly) {
             plan.actions.firstOrNull { it.action.type !in PRICE_CHECK_STEPS }?.let { throw Halted(Outcome.Blocked("A price check only opens ${adapter.appName} and searches")) }
         }
         plan.actions.firstOrNull { it.action.type !in adapter.supported }?.let { throw Halted(Outcome.Blocked("${adapter.appName} can't do “${it.action.description}” automatically")) }
@@ -228,7 +230,7 @@ class TaskRunner(
             val n = screen.first(selector) ?: throw Halted(Outcome.Failed(FailureCode.UNKNOWN_SCREEN, "Expected control not found"))
             // Defence in depth: whatever an adapter asks, commit controls are never touched.
             if (Safety.forbiddenToTap(n)) throw Halted(Outcome.Blocked("Paying or placing the order is always left to you"))
-            if (plan.purpose == ExecutablePlan.Purpose.PRICE_CHECK && Safety.changesCart(n)) throw Halted(Outcome.Blocked("A price check never changes your cart"))
+            if (plan.readOnly && Safety.changesCart(n)) throw Halted(Outcome.Blocked("A price check never changes your cart"))
             spend()
             if (!driver.click(n)) throw Halted(Outcome.Failed(FailureCode.UNKNOWN_SCREEN, "A control didn't respond"))
         }
@@ -252,6 +254,8 @@ class TaskRunner(
         override fun offerRead(reading: OfferReading) = _state.update { s -> s.copy(offers = s.offers.filterNot { it.item == reading.item } + reading) }
 
         override fun feesRead(reading: FeeReading) = _state.update { it.copy(fees = reading) }
+
+        override fun historyRead(orders: List<ParsedOrder>) = _state.update { it.copy(history = orders) }
     }
 
     private fun hazardOutcome(h: Hazard): Outcome {
@@ -301,7 +305,11 @@ class TaskRunner(
             // A finished price check also ends in CART_READY ("done"); PriceCapture reads it as success.
             null -> status(
                 TaskStatus.CART_READY,
-                if (plan.purpose == ExecutablePlan.Purpose.PRICE_CHECK) "Read prices for ${plan.items.size} items in ${adapter.appName}" else "Your cart is ready in ${adapter.appName}",
+                when (plan.purpose) {
+                    ExecutablePlan.Purpose.PRICE_CHECK -> "Read prices for ${plan.items.size} items in ${adapter.appName}"
+                    ExecutablePlan.Purpose.HISTORY -> "Read ${_state.value.history?.size ?: 0} orders in ${adapter.appName}"
+                    else -> "Your cart is ready in ${adapter.appName}"
+                },
             )
             // A halt is one line in the timeline: the reason, with the status change it causes.
             is Outcome.NeedsUser -> {

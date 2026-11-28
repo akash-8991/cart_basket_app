@@ -50,6 +50,8 @@ import com.smartcart.data.address.AddressBook
 import com.smartcart.data.device.DeviceCartTaskRepository
 import com.smartcart.data.device.DeviceComparisonRepository
 import com.smartcart.data.device.RoutingCartTaskRepository
+import com.smartcart.data.history.DeviceHistoryRepository
+import com.smartcart.data.http.HttpHistoryServer
 import com.smartcart.data.address.AddressStore
 import com.smartcart.data.address.InMemoryAddressStore
 import com.smartcart.model.AccountState
@@ -124,7 +126,11 @@ class AppContainer(
     val tasks: CartTaskRepository = testStore?.let { binding ->
         RoutingCartTaskRepository(simulatedTasks, DeviceCartTaskRepository(binding, comparisons, providers, account, scope, server = serverTasks), { binding.adapterFor(it) != null }, scope)
     } ?: simulatedTasks
-    val history: HistoryRepository = FakeHistoryRepository(fixtures, mock, providers, scope)
+    // Phase 4.6: with the debug Test Store binding on, the bound provider's order history is read on the phone;
+    // with a backend, the server hears how each import went and, for a reviewed sync import, gets the kept orders (CR-007).
+    val history: HistoryRepository = FakeHistoryRepository(fixtures, mock, providers, scope).let { base ->
+        testStore?.let { DeviceHistoryRepository(base, it, providers, account, scope, server = api?.let(::HttpHistoryServer)) } ?: base
+    }
     val recommendations: RecommendationRepository = FakeRecommendationRepository(fixtures, mock)
 
     val notifier: Notifier? = context?.let { Notifier(it.applicationContext, notificationPrefs) }
@@ -140,11 +146,13 @@ class AppContainer(
         val remembered = tokens.read()?.remembered == true
         auth.logout()
         if (user != null && !remembered) addresses.clearFor(user)
+        (history as? DeviceHistoryRepository)?.forget() // order history read on this phone belongs to whoever was signed in
     }
 
     /** After the server accepts account deletion: nothing of the user's stays on this phone. */
     suspend fun signOutDeletedAccount() {
         (auth.state.value as? AccountState.SignedIn)?.userId?.let(addresses::clearFor)
+        (history as? DeviceHistoryRepository)?.forget()
         auth.logout()
     }
 

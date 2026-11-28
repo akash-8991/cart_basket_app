@@ -57,6 +57,7 @@ object Device {
         c.testStore?.enabled?.value = false // grocery tasks simulated unless a test turns the Test Store on
         c.account.setAutomationPaused(false)
         c.auth.logout()
+        (c.history as? com.smartcart.data.history.DeviceHistoryRepository)?.forget() // orders read on the phone (4.6)
         // Saved addresses (CR-004) from earlier runs: start every test with none.
         context.getSharedPreferences("addresses", android.content.Context.MODE_PRIVATE).edit().clear().commit()
         c.addresses.refresh()
@@ -139,6 +140,12 @@ fun ComposeTestRule.registerCompareAndPickBlinkit(scenario: ActivityScenario<Mai
 
 /** Register → home → grocery chat → clarification → the full-cart comparison, finished. */
 fun ComposeTestRule.registerAndCompareGroceries(scenario: ActivityScenario<MainActivity>, shots: Boolean) {
+    registerToHome(shots)
+    compareGroceriesFromHome(scenario, shots)
+}
+
+/** Welcome → create an account → home. */
+fun ComposeTestRule.registerToHome(shots: Boolean = false) {
     // Welcome → Create account
     waitForText(Device.str(R.string.welcome_create))
     if (shots) Device.screenshot("e2e-01-welcome")
@@ -158,6 +165,10 @@ fun ComposeTestRule.registerAndCompareGroceries(scenario: ActivityScenario<MainA
     waitForText(Device.str(R.string.home_what_do_you_need))
     assertEquals("priya.k", Device.app.container.let { com.smartcart.app.security.KeystoreTokenStore(Device.context).read()?.userId })
     if (shots) Device.screenshot("e2e-03-home")
+}
+
+/** The grocery chat → clarification → comparison part of [registerAndCompareGroceries], from home. */
+private fun ComposeTestRule.compareGroceriesFromHome(scenario: ActivityScenario<MainActivity>, shots: Boolean) {
     onNode(hasScrollToNodeAction()).performScrollToNode(hasText(Device.str(R.string.category_grocery)))
     clickable(Device.str(R.string.category_grocery)).performClick()
 

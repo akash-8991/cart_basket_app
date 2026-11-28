@@ -31,7 +31,7 @@ User ID, email, password-derived material, refresh tokens and device sessions, o
 | A-07 | Wrong provider / wrong cart | High | Comparison snapshot linked to task, explicit switch confirmation, cart verification | UI tests (P1), E2E (P4), `TaskThreatsTest` a07_* (P4.5) |
 | A-08 | Handoff link replay | High | One-time nonce, ≤10 min TTL, package binding | Contract + integration (P3), `TaskThreatsTest` a08_* (P4.5), `Cr006Test` and `Cr006UiTest` (single use end to end, uniform refusals) |
 | A-09 | Accessibility service used on unrelated apps | Critical | Package allowlist, stop on package change, kill switch | Runtime tests (P4) |
-| A-10 | Exfiltration of order-history screens | Critical | On-device parsing, field allowlist, no raw screenshots, explicit upload consent | Privacy tests (P4): `Cr007Test`, `HistoryReportsTest` |
+| A-10 | Exfiltration of order-history screens | Critical | On-device parsing, field allowlist, no raw screenshots, explicit upload consent | Privacy tests (P4): `Cr007Test`, `HistoryReportsTest`, `HistoryCaptureTest`, `DeviceHistoryRepositoryTest` (every request body inspected), `OnDeviceHistoryJourneyTest` |
 | A-11 | Notification leaks order details | Medium | Generic lock-screen text | UI test (P1) |
 | A-12 | Claude / automation cost abuse | High | Per-user budgets, concurrency caps, circuit breakers | Load tests (P5) |
 | A-13 | Partner UI change triggers unintended action | Critical | Semantic selectors, fingerprints, stop-on-unknown, canary tests | Adapter tests (P4) |

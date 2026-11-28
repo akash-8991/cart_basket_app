@@ -24,7 +24,12 @@ interface PackageVerifier {
 /** One item to put in the cart. */
 data class ItemRequest(val name: String, val quantity: Int)
 
-data class ExecutableAction(val action: PlannedAction, val item: ItemRequest? = null)
+data class ExecutableAction(
+    val action: PlannedAction,
+    val item: ItemRequest? = null,
+    /** Phase 4.6: this step reads the app's order history (a SEARCH step in a [ExecutablePlan.Purpose.HISTORY] plan). */
+    val readsHistory: Boolean = false,
+)
 
 /** The approved plan plus what each step needs to know. Built by code from the comparison, never by a model. */
 data class ExecutablePlan(val actions: List<ExecutableAction>, val purpose: Purpose = Purpose.CART) {
@@ -33,7 +38,12 @@ data class ExecutablePlan(val actions: List<ExecutableAction>, val purpose: Purp
         CART,
         /** Only opens the app and looks items up; the cart is never changed (Phase 4.3). */
         PRICE_CHECK,
+        /** Only opens the app and reads its order history; nothing is changed (Phase 4.6). */
+        HISTORY,
     }
+
+    /** Price checks and history reads never change anything in the app. */
+    val readOnly: Boolean get() = purpose == Purpose.PRICE_CHECK || purpose == Purpose.HISTORY
 
     val items: List<ItemRequest> get() = actions.mapNotNull { it.item }
 
@@ -61,6 +71,15 @@ data class ExecutablePlan(val actions: List<ExecutableAction>, val purpose: Purp
             }
             return ExecutablePlan(actions, Purpose.PRICE_CHECK)
         }
+
+        /** History import: open the app and read its order history. Read-only by construction. */
+        fun forHistory(appName: String): ExecutablePlan = ExecutablePlan(
+            listOf(
+                ExecutableAction(PlannedAction("h1", ActionType.OPEN_APP, "Open $appName", ActionRisk.LOW)),
+                ExecutableAction(PlannedAction("h2", ActionType.SEARCH, "Read your order history in $appName", ActionRisk.LOW), readsHistory = true),
+            ),
+            Purpose.HISTORY,
+        )
     }
 }
 
@@ -127,6 +146,8 @@ interface AdapterContext {
     fun offerRead(reading: OfferReading)
     /** Records the fees the app states (price checks). */
     fun feesRead(reading: FeeReading)
+    /** Records the orders read from the app's order-history screen (history import, Phase 4.6). */
+    fun historyRead(orders: List<ParsedOrder>)
 }
 
 /** Parses "₹1,234.50" / "Rs 54" / "54.00" into paise. */

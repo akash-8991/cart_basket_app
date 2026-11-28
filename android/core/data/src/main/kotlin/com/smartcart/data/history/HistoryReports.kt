@@ -1,5 +1,6 @@
 package com.smartcart.data.history
 
+import com.smartcart.automation.ParsedOrder
 import com.smartcart.model.AdapterRef
 import com.smartcart.model.Confidence
 import com.smartcart.model.HistoryBatch
@@ -8,27 +9,12 @@ import com.smartcart.model.ImportField
 import com.smartcart.model.ImportOutcome
 import com.smartcart.model.ImportSession
 import com.smartcart.model.Money
-import com.smartcart.model.OrderStatus
 import com.smartcart.model.PrivacyMode
 import com.smartcart.model.ProviderImportStatus
 import com.smartcart.model.ProviderKey
 import com.smartcart.model.UploadedItem
 import com.smartcart.model.UploadedOrder
 import java.security.MessageDigest
-
-/** One order as the phone read it. It stays on the phone; only [HistoryReports] decides what may leave. */
-data class ParsedOrder(
-    val providerOrderId: String,
-    val orderedAt: String?,
-    val status: OrderStatus?,
-    val totalMinor: Long?,
-    val items: List<ParsedItem>,
-    val locationLabel: String?,
-    val confidence: Confidence,
-    val currency: String = "INR",
-)
-
-data class ParsedItem(val name: String, val quantity: Int?, val amountMinor: Long?)
 
 /**
  * CR-007: what the phone sends about an import. Every batch carries the app's progress and counts; orders go
@@ -60,7 +46,13 @@ object HistoryReports {
         )
     }
 
-    /** One app's batch. [parsed] is only used when the session syncs and the person has [reviewed] the orders. */
+    /** An order is kept (on the phone or the server) only with its date and total, so both fields must be chosen. */
+    fun keepsOrders(fields: Set<ImportField>) = ImportField.ORDER_DATE in fields && ImportField.AMOUNTS in fields
+
+    /**
+     * One app's batch. Orders go only when the session syncs, the person has [reviewed] them, [upload] is still
+     * allowed and they chose date and amounts; an order missing either is counted but never sent.
+     */
     fun batch(
         seq: Int,
         session: ImportSession,
@@ -73,9 +65,10 @@ object HistoryReports {
         confidence: Confidence? = null,
         failure: ImportFailureReason? = null,
         outcome: ImportOutcome? = null,
+        upload: Boolean = true,
     ): HistoryBatch {
         val salt = session.dedupSalt
-        val upload = session.uploadMode == PrivacyMode.NORMALIZED_UPLOAD && reviewed && salt != null
+        val sends = upload && session.uploadMode == PrivacyMode.NORMALIZED_UPLOAD && reviewed && salt != null && keepsOrders(fields)
         return HistoryBatch(
             batchSeq = seq,
             provider = provider,
@@ -85,7 +78,7 @@ object HistoryReports {
             failureReason = failure,
             adapter = adapter,
             reviewed = reviewed,
-            orders = if (upload) parsed.map { order(salt!!, provider, it, fields) } else emptyList(),
+            orders = if (sends) parsed.filter { it.orderedAt != null && it.totalMinor != null }.map { order(salt!!, provider, it, fields) } else emptyList(),
             importOutcome = outcome,
         )
     }
