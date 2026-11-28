@@ -20,6 +20,19 @@ android {
         testInstrumentationRunnerArguments["useTestStorageService"] = "true"
     }
 
+    // Release signing (Phase 5.2): the key comes only from the environment (CI secrets or the developer's own shell),
+    // never from the repository. Without it, release builds are produced unsigned.
+    signingConfigs {
+        System.getenv("SMARTCART_KEYSTORE_FILE")?.takeIf { it.isNotBlank() }?.let { path ->
+            create("release") {
+                storeFile = file(path)
+                storePassword = System.getenv("SMARTCART_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("SMARTCART_KEY_ALIAS")
+                keyPassword = System.getenv("SMARTCART_KEY_PASSWORD")
+            }
+        }
+    }
+
     buildTypes {
         debug {
             applicationIdSuffix = ".debug"
@@ -29,6 +42,7 @@ android {
             buildConfigField("String", "BACKEND_URL", "\"${project.findProperty("smartcart.backendUrl") ?: ""}\"")
         }
         release {
+            signingConfig = signingConfigs.findByName("release")
             isMinifyEnabled = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             buildConfigField("boolean", "MOCK_SCENARIOS", "false")

@@ -1,4 +1,5 @@
 [versions]
+cyclonedx = "3.6.1"
 kotlin = "2.2.21"
 ktor = "3.5.2"
 serialization = "1.9.0"
@@ -56,3 +57,4 @@ junit-launcher = { module = "org.junit.platform:junit-platform-launcher" }
 [plugins]
 kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }
 kotlin-serialization = { id = "org.jetbrains.kotlin.plugin.serialization", version.ref = "kotlin" }
+cyclonedx = { id = "org.cyclonedx.bom", version.ref = "cyclonedx" }

@@ -69,3 +69,12 @@ Phase 5 doesn't depend on partner apps, so it starts now, alongside the people-s
 | Slice | Status | Notes |
 |---|---|---|
 | 5.1 Export and deletion cover everything | ✅ 28 Nov 2026 | D-038. Erasers and exporters for chat, synced history, cart tasks, handoff links, quotes and suggestion feedback. Two bugs closed: "delete my order history" deleted nothing while saying it had, and account deletion left Phase 4 data behind. 3 new tests (history deletion leaves the account and other people's data; account deletion leaves nothing for someone who later takes the same user ID; the export holds chats, orders and tasks, never the password). Backend 197 tests |
+| 5.2 CI and supply chain | ✅ 28 Nov 2026 | D-039. GitHub Actions: secret scan (self-test, repository, both APKs), wrapper checksums, contract checks, backend tests + SBOM, app tests + lint + debug and release builds + SBOM, and a signed-release job that runs once the signing secrets exist. Release signing from the environment only, tested locally with a throwaway key (deleted). Dependabot for Gradle, npm and actions |
+
+### Notes from 5.2
+
+- **Adding the signing secrets (project owner).** Create the upload key on your own machine, never in the repository:
+  `keytool -genkeypair -keystore upload.jks -alias upload -keyalg RSA -keysize 3072 -validity 10000`.
+  Then, in GitHub → Settings → Secrets and variables → Actions, add `SMARTCART_KEYSTORE_BASE64` (the output of `base64 -i upload.jks`), `SMARTCART_KEYSTORE_PASSWORD`, `SMARTCART_KEY_ALIAS` and `SMARTCART_KEY_PASSWORD`. Keep `upload.jks` and its passwords in a password manager; with Play App Signing, Google holds the app signing key and this one can be reset if lost.
+- **What CI doesn't run:** the device matrix (emulators) and the backend-against-device journeys. They stay local steps before each slice is committed.
+- **Secret scan scope:** known key formats (Anthropic, AWS, GitHub, Google, Slack, Stripe live, private keys) and long secrets assigned in code. GitHub's own secret scanning and push protection also apply to this public repository.

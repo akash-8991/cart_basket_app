@@ -1,6 +1,7 @@
 plugins {
     alias(libs.plugins.kotlin.jvm)
     alias(libs.plugins.kotlin.serialization)
+    alias(libs.plugins.cyclonedx) // SBOM (Phase 5.2)
     application
 }
 
@@ -67,4 +68,9 @@ tasks.test {
 
 tasks.named<JavaExec>("run") {
     systemProperty("contractsDir", contractsDir.absolutePath)
+}
+
+// SBOM (Phase 5.2): what ships, not test tooling.
+tasks.named<org.cyclonedx.gradle.CyclonedxDirectTask>("cyclonedxDirectBom") {
+    includeConfigs.set(listOf("runtimeClasspath"))
 }

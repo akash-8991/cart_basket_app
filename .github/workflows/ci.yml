@@ -1,0 +1,160 @@
+# Phase 5.2: every push and pull request runs the contract checks, the backend and app test suites, lint,
+# the secret scan of the repository and of the built APKs (threat model A-04), and produces SBOMs.
+# Device tests (tools/device-matrix.sh) need emulators and stay a local step before each slice is committed.
+# Third-party actions are pinned to a commit; Dependabot proposes updates (.github/dependabot.yml).
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  secret-scan:
+    name: Secret scan (repository)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: python3 tools/secret-scan.py self-test
+      - run: python3 tools/secret-scan.py repo
+
+  gradle-wrapper:
+    name: Gradle wrapper checksums
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: gradle/actions/wrapper-validation@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+
+  contracts:
+    name: Contracts (lint, fixtures, schemas)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: tools/contract-check
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: tools/contract-check/package-lock.json
+      - run: npm ci --ignore-scripts
+      - run: npm run check
+      - name: Fixtures are up to date
+        run: git diff --exit-code -- ../../contracts/fixtures
+
+  backend:
+    name: Backend tests and SBOM
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+      # The live Claude smoke test skips itself: CI has no ANTHROPIC_API_KEY.
+      - run: ./gradlew test cyclonedxBom --console=plain
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: backend-reports
+          path: |
+            backend/build/reports/tests
+            backend/build/reports/cyclonedx/bom.json
+          retention-days: 14
+
+  android:
+    name: App tests, lint, APK scan and SBOM
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: android
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+      - run: ./gradlew test :app:lintDebug :app:assembleDebug :app:assembleRelease cyclonedxBom --console=plain
+      - name: Secret scan of the built APKs (A-04)
+        run: |
+          for apk in app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/release/app-release-unsigned.apk; do
+            python3 ../tools/secret-scan.py apk "$apk"
+          done
+      - name: No Claude SDK in the app (A-04)
+        run: |
+          if grep -qi anthropic build/reports/cyclonedx/bom.json; then echo "The app's SBOM contains an Anthropic library"; exit 1; fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: android-reports
+          path: |
+            android/*/build/reports/tests
+            android/core/*/build/reports/tests
+            android/app/build/reports/lint-results-debug.html
+            android/build/reports/cyclonedx/bom.json
+          retention-days: 14
+
+  release:
+    name: Signed release build
+    # Only on main, and only once the project owner has added the signing secrets; otherwise it skips.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [secret-scan, gradle-wrapper, android]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      KEYSTORE_BASE64: ${{ secrets.SMARTCART_KEYSTORE_BASE64 }}
+    defaults:
+      run:
+        working-directory: android
+    steps:
+      - name: Signing secrets present?
+        id: keys
+        run: echo "present=$([ -n "$KEYSTORE_BASE64" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+        working-directory: .
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.keys.outputs.present == 'true'
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        if: steps.keys.outputs.present == 'true'
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        if: steps.keys.outputs.present == 'true'
+      - name: Build and sign
+        if: steps.keys.outputs.present == 'true'
+        env:
+          SMARTCART_KEYSTORE_PASSWORD: ${{ secrets.SMARTCART_KEYSTORE_PASSWORD }}
+          SMARTCART_KEY_ALIAS: ${{ secrets.SMARTCART_KEY_ALIAS }}
+          SMARTCART_KEY_PASSWORD: ${{ secrets.SMARTCART_KEY_PASSWORD }}
+        run: |
+          export SMARTCART_KEYSTORE_FILE="$RUNNER_TEMP/upload.jks"
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$SMARTCART_KEYSTORE_FILE"
+          ./gradlew :app:assembleRelease --console=plain
+          rm -f "$SMARTCART_KEYSTORE_FILE"
+          "$ANDROID_HOME"/build-tools/$(ls "$ANDROID_HOME"/build-tools | sort -V | tail -1)/apksigner verify --print-certs app/build/outputs/apk/release/app-release.apk
+          python3 ../tools/secret-scan.py apk app/build/outputs/apk/release/app-release.apk
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.keys.outputs.present == 'true'
+        with:
+          name: app-release-signed
+          path: android/app/build/outputs/apk/release/app-release.apk
+          retention-days: 30
