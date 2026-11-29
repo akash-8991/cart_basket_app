@@ -19,6 +19,10 @@ else
   echo "no $IN.sha256 next to the backup; can't check it" >&2; exit 1
 fi
 TABLES="$("${BIN}psql" --dbname="$URL" -Atc "select count(*) from information_schema.tables where table_schema = 'public'")"
+# A newer pg_restore writes settings an older server rejects (e.g. transaction_timeout on 16): use the server's version.
+SERVER_MAJOR="$(( $("${BIN}psql" --dbname="$URL" -Atc "show server_version_num") / 10000 ))"
+CLIENT_MAJOR="$("${BIN}pg_restore" --version | grep -oE '[0-9]+' | head -1)"
+[ "$CLIENT_MAJOR" -le "$SERVER_MAJOR" ] || { echo "refusing: pg_restore $CLIENT_MAJOR is newer than the server ($SERVER_MAJOR); use the $SERVER_MAJOR client tools (SMARTCART_PG_BIN)" >&2; exit 1; }
 [ "$TABLES" = "0" ] || { echo "refusing: the target database already has $TABLES tables; restore into an empty database" >&2; exit 1; }
 
 umask 077

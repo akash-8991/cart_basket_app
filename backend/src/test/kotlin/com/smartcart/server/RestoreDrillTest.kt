@@ -34,21 +34,22 @@ class RestoreDrillTest {
     private val root = File(System.getProperty("contractsDir")).parentFile
     private val passphrase = "drill-passphrase-" + java.util.UUID.randomUUID()
 
+    /** Client tools of the embedded server's major version (16): a newer pg_restore can't restore into it. */
     private val pgBin: String? = run {
         val candidates = listOfNotNull(System.getenv("SMARTCART_PG_BIN")) +
-            System.getenv("PATH").orEmpty().split(File.pathSeparator) +
-            listOf("/opt/homebrew/opt/postgresql@16/bin", "/usr/lib/postgresql/16/bin", "/usr/lib/postgresql/17/bin")
+            listOf("/opt/homebrew/opt/postgresql@16/bin", "/usr/lib/postgresql/16/bin", "/usr/local/opt/postgresql@16/bin") +
+            System.getenv("PATH").orEmpty().split(File.pathSeparator)
         candidates.firstOrNull { dir ->
             val dump = File(dir, "pg_dump")
             dump.canExecute() && File(dir, "pg_restore").canExecute() && File(dir, "psql").canExecute() &&
-                (Regex("""(\d+)\.""").find(ProcessBuilder(dump.path, "--version").start().inputStream.readAllBytes().decodeToString())?.groupValues?.get(1)?.toInt() ?: 0) >= 16
+                Regex("""(\d+)\.""").find(ProcessBuilder(dump.path, "--version").start().inputStream.readAllBytes().decodeToString())?.groupValues?.get(1)?.toInt() == 16
         }
     }
 
     /** CI sets SMARTCART_RESTORE_DRILL=required, so a runner without the tools fails instead of skipping. */
     private fun needTools() {
-        if (System.getenv("SMARTCART_RESTORE_DRILL") == "required") check(pgBin != null) { "PostgreSQL 16+ client tools are required for the restore drill" }
-        assumeTrue(pgBin != null, "PostgreSQL 16+ client tools not found; set SMARTCART_PG_BIN")
+        if (System.getenv("SMARTCART_RESTORE_DRILL") == "required") check(pgBin != null) { "PostgreSQL 16 client tools are required for the restore drill" }
+        assumeTrue(pgBin != null, "PostgreSQL 16 client tools not found; set SMARTCART_PG_BIN")
     }
 
     private fun script(name: String, vararg args: String, passphrase: String = this.passphrase): Pair<Int, String> {
