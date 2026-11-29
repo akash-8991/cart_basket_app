@@ -1,18 +1,38 @@
-# Phase 5.2: weekly dependency update proposals. Each arrives as a pull request that CI must pass.
+# Phase 5.2: weekly dependency update proposals, each a pull request that CI must pass.
+# Minor and patch updates only, grouped into one pull request per ecosystem. Major versions (AGP, Gradle, Flyway,
+# compileSdk-raising AndroidX releases…) change build or runtime behaviour and are taken on deliberately, not weekly.
 version: 2
 updates:
   - package-ecosystem: gradle
     directory: /android
     schedule: { interval: weekly }
-    open-pull-requests-limit: 5
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+    groups:
+      android-minor-and-patch:
+        update-types: ["minor", "patch"]
   - package-ecosystem: gradle
     directory: /backend
     schedule: { interval: weekly }
-    open-pull-requests-limit: 5
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+    groups:
+      backend-minor-and-patch:
+        update-types: ["minor", "patch"]
   - package-ecosystem: npm
     directory: /tools/contract-check
     schedule: { interval: weekly }
-    open-pull-requests-limit: 3
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+    groups:
+      contract-tooling:
+        update-types: ["minor", "patch"]
   - package-ecosystem: github-actions
     directory: /
     schedule: { interval: weekly }
+    groups:
+      actions:
+        patterns: ["*"]
