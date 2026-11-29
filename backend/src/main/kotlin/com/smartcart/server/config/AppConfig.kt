@@ -31,6 +31,8 @@ data class AppConfig(
     val flagCacheSeconds: Long = 5,
     /** Live Claude calls (D-019). Off until Phase 4; the key is read from ANTHROPIC_API_KEY by the SDK. */
     val aiLiveCalls: Boolean = false,
+    /** Most model calls per day across all users (5.3): a spend cap on top of each person's daily budget. */
+    val aiDailyCallCap: Int = 20_000,
     /**
      * CR-006: Android App Links. "package:SHA256FP[,SHA256FP…]" for the app whose verified https links open
      * handoffs; served at /.well-known/assetlinks.json. Unset until the team has a domain and a release key.
@@ -49,7 +51,7 @@ data class AppConfig(
         }
     }
 
-    override fun toString() = "AppConfig(env=$env, host=$host, port=$port, db=${db.url}, stubsPhase4=$stubsPhase4, redis=${redisUrl != null}, admin=${adminToken != null}, requireProviderApproval=$requireProviderApproval, aiLive=$aiLiveCalls)"
+    override fun toString() = "AppConfig(env=$env, host=$host, port=$port, db=${db.url}, stubsPhase4=$stubsPhase4, redis=${redisUrl != null}, admin=${adminToken != null}, requireProviderApproval=$requireProviderApproval, aiLive=$aiLiveCalls, aiDailyCap=$aiDailyCallCap)"
 
 
     companion object {
@@ -75,6 +77,7 @@ data class AppConfig(
                 requireProviderApproval = env["SMARTCART_REQUIRE_PROVIDER_APPROVAL"]?.toBooleanStrict() ?: (mode != Env.DEV),
                 flagCacheSeconds = env["SMARTCART_FLAG_CACHE_SECONDS"]?.toLong() ?: 5,
                 aiLiveCalls = env["SMARTCART_AI_LIVE"]?.toBooleanStrict() ?: false,
+                aiDailyCallCap = env["SMARTCART_AI_DAILY_CAP"]?.toInt()?.also { require(it >= 0) { "SMARTCART_AI_DAILY_CAP must be 0 or more" } } ?: 20_000,
                 appLinks = env["SMARTCART_APP_LINKS"]?.takeIf { it.isNotBlank() },
             )
         }

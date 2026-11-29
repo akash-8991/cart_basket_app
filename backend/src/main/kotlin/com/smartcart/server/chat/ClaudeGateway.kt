@@ -27,8 +27,17 @@ class ClaudeGateway(
     private val limiter: RateLimiter,
     private val metrics: MeterRegistry,
     private val dailyCallsPerUser: Int = 200,
+    /** Most model calls per day across everyone (5.3); 0 stops all calls. */
+    private val dailyCallCap: Int = 20_000,
+    private val clock: java.time.Clock = java.time.Clock.systemUTC(),
+    private val breaker: CircuitBreaker = CircuitBreaker(clock),
 ) {
     private val log = LoggerFactory.getLogger(ClaudeGateway::class.java)
+
+    init {
+        // 0 closed, 1 open, 0.5 trying one call after the cool-down.
+        metrics.gauge("smartcart_ai_circuit_state", breaker) { b -> when (b.state()) { CircuitBreaker.State.CLOSED -> 0.0; CircuitBreaker.State.HALF_OPEN -> 0.5; CircuitBreaker.State.OPEN -> 1.0 } }
+    }
     private val mapper = ObjectMapper()
     private val schema = JsonSchemaFactory.getInstance(SpecVersion.VersionFlag.V202012).getSchema(
         ClaudeGateway::class.java.getResourceAsStream("/contracts/claude/intent-extraction.output.schema.json"),
@@ -43,11 +52,15 @@ class ClaudeGateway(
     private fun attempt(userId: String, aiConsent: Boolean, input: IntentInput): GatewayResult {
         if (!flags.isOn("chat.ai.enabled")) return GatewayResult.Fallback("disabled")
         if (!aiConsent) return GatewayResult.Fallback("no_consent")
-        if (!limiter.hit("ai:day:$userId", dailyCallsPerUser, Duration.ofDays(1)).allowed) return GatewayResult.Fallback("budget")
+        // While the model keeps failing, don't call it (or spend anyone's budget) until the cool-down has passed.
+        if (!breaker.allowCall()) return GatewayResult.Fallback("circuit_open")
+        if (!limiter.hit("ai:day:$userId", dailyCallsPerUser, Duration.ofDays(1)).allowed) return breaker.skipped(GatewayResult.Fallback("budget"))
+        if (!limiter.hit("ai:day:all", dailyCallCap, Duration.ofDays(1)).allowed) return breaker.skipped(GatewayResult.Fallback("spend_cap"))
 
         val raw = try {
-            model.extract(input)
+            model.extract(input).also { breaker.succeeded() }
         } catch (e: Exception) {
+            breaker.failed()
             log.warn("intent model unavailable: {}", e.javaClass.simpleName) // never the message text
             return GatewayResult.Fallback("model_unavailable")
         }
@@ -98,4 +111,46 @@ class ClaudeGateway(
         )
         val LINK = Regex("(?i)\\b(?:https?://|www\\.)|\\b[a-z0-9-]+\\.(?:com|in|net|org|io|app|link|xyz)\\b")
     }
+}
+
+/**
+ * Stops calling the model while it keeps failing (5.3, audit P1 #8). After [failures] failed calls in a row it
+ * opens: no calls for [coolDown], and chat answers deterministically. Then one call is let through; success
+ * closes it, failure opens it again. Only calls that failed (timeouts, errors, refusals) count; an answer that
+ * fails validation is the model working, so it doesn't.
+ */
+class CircuitBreaker(
+    private val clock: java.time.Clock,
+    private val failures: Int = 5,
+    private val coolDown: Duration = Duration.ofSeconds(60),
+) {
+    enum class State { CLOSED, OPEN, HALF_OPEN }
+
+    private var consecutive = 0
+    private var openedAt: java.time.Instant? = null
+    private var trialInFlight = false
+
+    @Synchronized fun state(): State = when {
+        openedAt == null -> State.CLOSED
+        clock.instant().isBefore(openedAt!!.plus(coolDown)) -> State.OPEN
+        else -> State.HALF_OPEN
+    }
+
+    /** Whether a call may go out now; after the cool-down, only one at a time until it succeeds. */
+    @Synchronized fun allowCall(): Boolean = when (state()) {
+        State.CLOSED -> true
+        State.OPEN -> false
+        State.HALF_OPEN -> if (trialInFlight) false else { trialInFlight = true; true }
+    }
+
+    @Synchronized fun succeeded() { consecutive = 0; openedAt = null; trialInFlight = false }
+
+    @Synchronized fun failed() {
+        consecutive++
+        if (trialInFlight || consecutive >= failures) openedAt = clock.instant()
+        trialInFlight = false
+    }
+
+    /** The call was allowed but not made (a budget ran out): release the trial slot. */
+    @Synchronized fun <T> skipped(result: T): T { trialInFlight = false; return result }
 }

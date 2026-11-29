@@ -62,6 +62,7 @@ psql -U smartcart -d smartcart -c "select recipient, template, params from email
 | `SMARTCART_REQUIRE_PROVIDER_APPROVAL` | `false` in dev, else `true` | Providers need an approval record to be `enabled` (D-021). Cannot be `false` in `prod`. |
 | `SMARTCART_FLAG_CACHE_SECONDS` | `5` | Longest time an instance serves a stale flag. |
 | `SMARTCART_AI_LIVE` | `false` | Live Claude calls for chat intent extraction (D-022, D-037). When on, `ANTHROPIC_API_KEY` must be in the server's environment (the server won't start without it); each call gives up after 20 s and retries twice, and any failure is answered by the deterministic path. Off → a deterministic stand-in model. |
+| `SMARTCART_AI_DAILY_CAP` | `20000` | Most model calls per day across all users (D-040); `0` stops every call. Each person also has a daily budget of 200. |
 
 ### Live Claude in development (Phase 4.7)
 
@@ -71,7 +72,7 @@ SMARTCART_AI_LIVE=true ./gradlew run  # chat now calls claude-opus-5-5 for inten
 tools/ai-live-smoke.sh                # the prompt-injection smoke set against the live model (17 calls)
 ```
 
-A chat turn uses the model only with `chat.ai.enabled` on, the person's AI-processing consent, and within their daily budget (200 calls). Turning `chat.ai.enabled` off through the operator API sends everyone to the deterministic path at once.
+A chat turn uses the model only with `chat.ai.enabled` on, the person's AI-processing consent, within their daily budget (200 calls) and the daily cap across everyone, and while the circuit breaker is closed: after 5 failed calls in a row the model isn't called for 60 s (`smartcart_ai_circuit_state` is 1 while open). Turning `chat.ai.enabled` off through the operator API sends everyone to the deterministic path at once.
 
 ### Operator API (feature flags, kill switches, provider approvals)
 

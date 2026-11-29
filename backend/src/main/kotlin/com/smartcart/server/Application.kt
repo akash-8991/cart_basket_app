@@ -96,7 +96,7 @@ class Services(
     val auth = AuthService(AuthRepository(db), passwords, tokens, limiter, secrets, mailer, audit, clock, activity)
     val me = MeService(meRepo, auth, activity, limiter, audit, clock)
     val dataRequests = DataRequestProcessor(meRepo, mailer, activity, audit, clock)
-    val gateway = ClaudeGateway(intentModel, flags, limiter, metrics)
+    val gateway = ClaudeGateway(intentModel, flags, limiter, metrics, dailyCallCap = config.aiDailyCallCap, clock = clock)
     val chat = ChatService(ChatRepository(db), gateway, me, flags, limiter, clock).also { c ->
         dataRequests.onErase("chat") { userId -> c.deleteAll(userId) }
         dataRequests.onExport("chats") { userId -> c.exportAll(userId) }
