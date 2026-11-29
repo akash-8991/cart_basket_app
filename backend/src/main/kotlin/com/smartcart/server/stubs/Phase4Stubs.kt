@@ -1,5 +1,7 @@
 package com.smartcart.server.stubs
 
+import com.smartcart.server.db.lockedUpdate
+import com.smartcart.server.db.transaction
 import com.smartcart.server.history.OrderInsights
 import com.smartcart.server.comparison.ComparisonEngine
 import com.smartcart.server.comparison.EngineInput
@@ -44,6 +46,7 @@ import java.util.concurrent.ConcurrentHashMap
  * must enforce them. Development only — production answers service_unavailable.
  */
 class Phase4Stubs(
+    private val db: javax.sql.DataSource,
     private val flags: Flags,
     private val providers: ProviderService,
     private val me: MeService,
@@ -54,18 +57,41 @@ class Phase4Stubs(
 ) {
     private val json = Json { ignoreUnknownKeys = true }
     private val random = SecureRandom()
-    private val store = ConcurrentHashMap<String, JsonObject>()          // "<kind>:<user>:<id>" → object
-    private val confirmations = ConcurrentHashMap<String, String>()      // "<user>:<quote>" → provider
-    private val deletedOrders = ConcurrentHashMap.newKeySet<String>()    // "<user>:<order>"
+    private val deletedOrders = ConcurrentHashMap.newKeySet<String>()    // "<user>:<order>" (sample orders, development)
 
-    /** A quote's inputs (4.4): the engine recomputes the quote from them each time it is read. */
-    private class QuoteState(@Volatile var input: EngineInput, val device: Set<String>, val deadline: Instant) {
-        val reported: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    /** A quote's inputs (4.4): the engine recomputes the quote from them each time it is read. Stored in `quotes` (5.7). */
+    @kotlinx.serialization.Serializable
+    private data class QuoteRow(val input: EngineInput, val device: Set<String>, val reported: Set<String> = emptySet())
+
+    private class QuoteState(var input: EngineInput, val device: Set<String>, val reported: MutableSet<String>, val deadline: Instant, var confirmed: String?, var confirmedAt: Instant?)
+
+    private fun loadQuote(c: java.sql.Connection, userId: String, quoteId: String, lock: Boolean): QuoteState? =
+        c.prepareStatement("select state::text, device_deadline, confirmed_provider, confirmed_at from quotes where quote_id = ? and user_id = ?" + if (lock) " for update" else "").use { st ->
+            st.setString(1, quoteId); st.setString(2, userId)
+            st.executeQuery().use { rs ->
+                if (!rs.next()) null
+                else com.smartcart.server.db.StateJson.decodeFromString(QuoteRow.serializer(), rs.getString(1)).let { r ->
+                    QuoteState(r.input, r.device, r.reported.toMutableSet(), rs.getTimestamp(2).toInstant(), rs.getString(3), rs.getTimestamp(4)?.toInstant())
+                }
+            }
+        }
+
+    private fun saveQuote(c: java.sql.Connection, st: QuoteState) {
+        c.prepareStatement("update quotes set state = ?::json, confirmed_provider = ?, confirmed_at = ? where quote_id = ?").use { ps ->
+            ps.setString(1, com.smartcart.server.db.StateJson.encodeToString(QuoteRow.serializer(), QuoteRow(st.input, st.device, st.reported)))
+            ps.setString(2, st.confirmed); ps.setTimestamp(3, st.confirmedAt?.let(java.sql.Timestamp::from)); ps.setString(4, st.input.quoteId)
+            ps.executeUpdate()
+        }
     }
 
-    private val quotes = ConcurrentHashMap<String, QuoteState>()          // "<user>:<quote>"
-    private val tasks = CartTasks(flags, providers, me, limiter, clock, HandoffTokens(secrets, clock, metrics = metrics), metrics)
-    private val history = com.smartcart.server.history.HistoryImports(flags, me, limiter, clock, secrets, metrics)
+    /** Changes a quote under a row lock; null when [userId] has no such quote. */
+    private fun <R> withQuote(userId: String, quoteId: String, change: (QuoteState) -> R): R? =
+        db.lockedUpdate({ c -> loadQuote(c, userId, quoteId, lock = true) }, ::saveQuote, change)
+
+    private fun readQuote(userId: String, quoteId: String): QuoteState? = db.connection.use { c -> loadQuote(c, userId, quoteId, lock = false) }
+
+    private val tasks = CartTasks(db, flags, providers, me, limiter, clock, HandoffTokens(secrets, clock, metrics = metrics, store = com.smartcart.server.tasks.PgGrantStore(db)), metrics)
+    private val history = com.smartcart.server.history.HistoryImports(db, flags, me, limiter, clock, secrets, metrics)
 
     private fun fixture(path: String): JsonObject =
         json.parseToJsonElement(Phase4Stubs::class.java.getResourceAsStream("/contracts/fixtures/$path")!!.readAllBytes().decodeToString()).jsonObject
@@ -87,9 +113,6 @@ class Phase4Stubs(
 
     private fun JsonObject.str(key: String) = this[key]?.takeUnless { it is JsonNull }?.jsonPrimitive?.content
 
-    private fun own(kind: String, userId: String, id: String): JsonObject = store["$kind:$userId:$id"] ?: throw ApiException(ErrorCode.NOT_FOUND)
-
-    private fun save(kind: String, userId: String, id: String, obj: JsonObject) = obj.also { store["$kind:$userId:$id"] = it }
 
     private fun limit(key: String, max: Int, window: Duration) {
         val d = limiter.hit(key, max, window)
@@ -132,8 +155,16 @@ class Phase4Stubs(
             createdAt = created, expiresAt = created.plus(QUOTE_TTL), assumptions = assumptions(category, deliveryLabel), lines = cart,
             readings = readings, providerNames = readings.keys.associateWith(::displayName), manualOnly = manual,
         )
-        quotes["$userId:$id"] = QuoteState(input, deviceProviders.toSet(), created.plus(DEVICE_WINDOW))
-        return save("quote", userId, id, ComparisonEngine.compute(input, clock.instant()))
+        db.connection.use { c ->
+            c.prepareStatement("insert into quotes(quote_id, user_id, created_at, expires_at, device_deadline, state) values (?,?,?,?,?,?::json)").use { ps ->
+                ps.setString(1, id); ps.setString(2, userId)
+                ps.setTimestamp(3, java.sql.Timestamp.from(created)); ps.setTimestamp(4, java.sql.Timestamp.from(input.expiresAt))
+                ps.setTimestamp(5, java.sql.Timestamp.from(created.plus(DEVICE_WINDOW)))
+                ps.setString(6, com.smartcart.server.db.StateJson.encodeToString(QuoteRow.serializer(), QuoteRow(input, deviceProviders.toSet())))
+                ps.executeUpdate()
+            }
+        }
+        return ComparisonEngine.compute(input, clock.instant())
     }
 
     private fun displayName(p: String) = ProviderRegistry.find(p)?.displayName ?: p
@@ -151,8 +182,7 @@ class Phase4Stubs(
         val q = quote(userId, quoteId)
         if (!Instant.parse(q.str("expires_at")!!).isAfter(clock.instant())) throw ApiException(ErrorCode.QUOTE_EXPIRED)
         limit("stub:observations:$userId", 30, Duration.ofMinutes(1))
-        val st = quotes["$userId:$quoteId"] ?: throw ApiException(ErrorCode.CONFLICT)
-        synchronized(st) {
+        return withQuote(userId, quoteId) { st ->
             // Only a provider the app said the phone would read, and only once.
             if (obs.provider !in st.device || obs.provider in st.reported) throw ApiException(ErrorCode.CONFLICT)
             val currency = st.input.currency
@@ -178,15 +208,13 @@ class Phase4Stubs(
             } else Reading.NotRead("failed", DeviceReadings.notReadNote(obs.notReadReason, displayName(obs.provider)), "device")
             st.reported += obs.provider
             st.input = st.input.copy(readings = LinkedHashMap(st.input.readings).apply { put(obs.provider, reading) })
-            return save("quote", userId, quoteId, ComparisonEngine.compute(st.input, clock.instant()))
-        }
+            ComparisonEngine.compute(st.input, clock.instant())
+        } ?: throw ApiException(ErrorCode.CONFLICT)
     }
 
     /** The quote as it stands now; a provider whose reading hasn't arrived by the deadline counts as not checked. */
-    fun quote(userId: String, quoteId: String): JsonObject {
-        val stored = own("quote", userId, quoteId)
-        val st = quotes["$userId:$quoteId"] ?: return stored
-        synchronized(st) {
+    fun quote(userId: String, quoteId: String): JsonObject =
+        withQuote(userId, quoteId) { st ->
             val late = st.device - st.reported
             if (late.isNotEmpty() && !clock.instant().isBefore(st.deadline)) {
                 st.reported += late
@@ -194,9 +222,8 @@ class Phase4Stubs(
                     late.forEach { put(it, Reading.NotRead("failed", "Your phone didn't report prices in time", "device")) }
                 })
             }
-            return save("quote", userId, quoteId, ComparisonEngine.compute(st.input, clock.instant()))
-        }
-    }
+            ComparisonEngine.compute(st.input, clock.instant())
+        } ?: throw ApiException(ErrorCode.NOT_FOUND)
 
     fun confirmQuote(userId: String, quoteId: String, provider: String, acknowledgedSwitch: Boolean): JsonObject {
         val q = quote(userId, quoteId)
@@ -206,7 +233,7 @@ class Phase4Stubs(
         // Switching away from the app the user picked needs an explicit acknowledgement (no pick, no switch).
         val picked = q.str("selected_provider")
         if (picked != null && provider != picked && !acknowledgedSwitch) throw ApiException(ErrorCode.CONFLICT)
-        confirmations["$userId:$quoteId"] = provider
+        withQuote(userId, quoteId) { it.confirmed = provider; it.confirmedAt = now() }
         return JsonObject(mapOf("quote_id" to JsonPrimitive(quoteId), "confirmed_provider" to JsonPrimitive(provider), "confirmed_at" to JsonPrimitive(now().toString())))
     }
 
@@ -215,8 +242,9 @@ class Phase4Stubs(
     /** A task on a snapshot the person confirmed for [provider]; the phone runs it if the phone read that provider. */
     fun createTask(userId: String, quoteId: String, provider: String, taskType: String): JsonObject {
         val q = quote(userId, quoteId)
-        if (confirmations["$userId:$quoteId"] != provider) throw ApiException(ErrorCode.CONFLICT)
-        val phoneRuns = quotes["$userId:$quoteId"]?.device?.contains(provider) == true
+        val st = readQuote(userId, quoteId) ?: throw ApiException(ErrorCode.NOT_FOUND)
+        if (st.confirmed != provider) throw ApiException(ErrorCode.CONFLICT)
+        val phoneRuns = provider in st.device
         return tasks.create(userId, q, provider, taskType, phoneRuns)
     }
 
@@ -264,7 +292,12 @@ class Phase4Stubs(
 
     // Once a person has synced orders (CR-007), the dashboard and suggestions are worked out from them (D-036);
     // until then, the sample figures (development). Category cards and recent comparisons stay sample data.
-    private val dismissed = ConcurrentHashMap.newKeySet<String>() // "<user>:<recommendation>"
+    /** Suggestions the person marked not useful (table recommendation_feedback, 5.7). */
+    private fun dismissed(userId: String): Set<String> = db.connection.use { c ->
+        c.prepareStatement("select recommendation_id from recommendation_feedback where user_id = ? and not useful").use { st ->
+            st.setString(1, userId); st.executeQuery().use { rs -> buildSet { while (rs.next()) add(rs.getString(1)) } }
+        }
+    }
 
     private fun synced(userId: String): List<OrderInsights.O>? = history.uploaded(userId)?.map(OrderInsights::parse)
 
@@ -274,7 +307,7 @@ class Phase4Stubs(
     }
 
     private fun suggestions(userId: String, orders: List<OrderInsights.O>): List<JsonObject> =
-        OrderInsights.suggestions(orders, clock.instant()).filter { "$userId:${it.str("recommendation_id")}" !in dismissed }
+        dismissed(userId).let { gone -> OrderInsights.suggestions(orders, clock.instant()).filter { it.str("recommendation_id") !in gone } }
 
     fun dashboard(userId: String, month: String?): JsonObject {
         val base = fixture("dashboard/summary.success.json")
@@ -322,16 +355,29 @@ class Phase4Stubs(
     fun eraseHistory(userId: String) {
         history.eraseUser(userId)
         deletedOrders.removeIf { it.startsWith("$userId:") }
-        dismissed.removeIf { it.startsWith("$userId:") }
+        db.connection.use { c -> c.prepareStatement("delete from recommendation_feedback where user_id = ?").use { it.setString(1, userId); it.executeUpdate() } }
     }
 
     /** Account deletion: everything Phase 4 holds for [userId]. */
     fun eraseAll(userId: String) {
         eraseHistory(userId)
         tasks.eraseUser(userId)
-        quotes.keys.removeIf { it.startsWith("$userId:") }
-        confirmations.keys.removeIf { it.startsWith("$userId:") }
-        store.keys.removeIf { it.split(":").getOrNull(1) == userId }
+        db.connection.use { c -> c.prepareStatement("delete from quotes where user_id = ?").use { it.setString(1, userId); it.executeUpdate() } }
+    }
+
+    /**
+     * Retention (data-classification.md): comparison snapshots and the tasks made from them are kept 90 days, as are
+     * finished import sessions; handoff links go a day after they expire. Synced orders stay until the person deletes
+     * them. Returns how many rows went.
+     */
+    fun purgeExpired(): Int = db.transaction { c ->
+        val now = clock.instant()
+        val cutoff = java.sql.Timestamp.from(now.minus(RETENTION))
+        listOf(
+            "delete from quotes where created_at < ?" to cutoff, // their cart tasks go with them (ON DELETE CASCADE)
+            "delete from history_imports where updated_at < ?" to cutoff,
+            "delete from handoff_grants where expires_at < ?" to java.sql.Timestamp.from(now.minus(Duration.ofDays(1))),
+        ).sumOf { (sql, t) -> c.prepareStatement(sql).use { it.setTimestamp(1, t); it.executeUpdate() } }
     }
 
     /** The person's synced orders, for their data export. */
@@ -341,13 +387,24 @@ class Phase4Stubs(
     fun exportTasks(userId: String): JsonArray = JsonArray(tasks.all(userId))
 
     fun recommendationFeedback(userId: String, recommendationId: String, useful: Boolean) {
-        if (!useful) dismissed += "$userId:$recommendationId"
+        db.connection.use { c ->
+            c.prepareStatement(
+                "insert into recommendation_feedback(user_id, recommendation_id, useful, at) values (?,?,?,?) " +
+                    "on conflict (user_id, recommendation_id) do update set useful = excluded.useful, at = excluded.at",
+            ).use { st ->
+                st.setString(1, userId); st.setString(2, recommendationId); st.setBoolean(3, useful); st.setTimestamp(4, java.sql.Timestamp.from(clock.instant()))
+                st.executeUpdate()
+            }
+        }
     }
 
     private companion object {
         val TERMINAL = setOf("CART_READY", "HANDED_OFF", "CANCELLED", "EXPIRED", "FAILED_SAFE", "BLOCKED_POLICY")
 
         val QUOTE_TTL: Duration = Duration.ofMinutes(5)
+
+        /** How long comparison snapshots, their tasks and import sessions are kept (data-classification.md). */
+        val RETENTION: Duration = Duration.ofDays(90)
 
         /** CR-005: how long the phone has to report a provider's prices. */
         val DEVICE_WINDOW: Duration = Duration.ofSeconds(120)

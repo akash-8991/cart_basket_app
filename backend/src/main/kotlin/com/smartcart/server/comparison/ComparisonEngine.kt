@@ -1,5 +1,7 @@
 package com.smartcart.server.comparison
 
+import com.smartcart.server.db.InstantAsString
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -9,11 +11,13 @@ import java.time.Duration
 import java.time.Instant
 
 /** One line of the cart the person asked to compare. [size] may already be part of [name]. */
+@Serializable
 data class RequestedLine(val lineId: String, val name: String, val size: String?, val quantity: Int) {
     val label: String get() = listOfNotNull(name, size?.takeIf { it.isNotBlank() }).joinToString(" ")
 }
 
 /** What a provider showed for one line. Prices are in minor units of the quote's currency. */
+@Serializable
 data class Offer(
     val lineId: String,
     val found: Boolean,
@@ -28,6 +32,7 @@ data class Offer(
  * Fees a provider stated. A key missing from [amounts] doesn't apply; a key in [unknown] applies but wasn't
  * shown, so it is listed as unavailable and never counted as zero.
  */
+@Serializable
 data class Fees(val amounts: Map<String, Long> = emptyMap(), val unknown: Set<String> = emptySet()) {
     companion object {
         /** Order of the cost rows in the contract (discounts are subtracted). */
@@ -37,11 +42,13 @@ data class Fees(val amounts: Map<String, Long> = emptyMap(), val unknown: Set<St
     }
 }
 
+@Serializable
 sealed interface Reading {
     val source: String?
 
+    @Serializable
     data class Read(
-        val capturedAt: Instant,
+        @Serializable(with = InstantAsString::class) val capturedAt: Instant,
         val offers: List<Offer>,
         val fees: Fees,
         val etaMinutes: Int?,
@@ -50,20 +57,23 @@ sealed interface Reading {
     ) : Reading
 
     /** Still being read (by the phone, CR-005). */
+    @Serializable
     data class Waiting(val note: String, override val source: String?) : Reading
 
     /** Not read: [availability] is failed, unavailable or not_checked. */
+    @Serializable
     data class NotRead(val availability: String, val note: String, override val source: String?) : Reading
 }
 
+@Serializable
 data class EngineInput(
     val quoteId: String,
     val category: String,
     val currency: String,
     val objective: String,
     val selectedProvider: String?,
-    val createdAt: Instant,
-    val expiresAt: Instant,
+    @Serializable(with = InstantAsString::class) val createdAt: Instant,
+    @Serializable(with = InstantAsString::class) val expiresAt: Instant,
     val assumptions: List<String>,
     val lines: List<RequestedLine>,
     /** In the order the providers are shown. */

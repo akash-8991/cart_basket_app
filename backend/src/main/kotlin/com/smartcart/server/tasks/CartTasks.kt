@@ -1,5 +1,8 @@
 package com.smartcart.server.tasks
 
+import com.smartcart.server.db.lockedUpdate
+import com.smartcart.server.db.StateJson
+import com.smartcart.server.db.InstantAsString
 import com.smartcart.server.flags.Flags
 import com.smartcart.server.http.ApiException
 import com.smartcart.server.http.ApiJson
@@ -62,6 +65,7 @@ object TaskStateMachine {
  * end; it never touches anything.
  */
 class CartTasks(
+    private val db: javax.sql.DataSource,
     private val flags: Flags,
     private val providers: ProviderService,
     private val me: MeService,
@@ -77,7 +81,6 @@ class CartTasks(
 
     init { outcomes.forEach { o -> listOf(true, false).forEach { outcome(o, it) } } }
     private val random = SecureRandom()
-    private val tasks = ConcurrentHashMap<String, TaskRecord>() // "<user>:<task>"
 
     internal class TaskRecord(
         val id: String,
@@ -98,8 +101,10 @@ class CartTasks(
         /** Told of every status change (metrics, 5.5). */
         val onStatus: (TaskRecord, String) -> Unit = { _, _ -> },
     ) {
+        /** True while the record is being read back from the database: loading isn't a status change. */
+        var loading = false
         var status = "AWAITING_APPROVAL"
-            set(value) { if (value != field) { field = value; onStatus(this, value) } }
+            set(value) { if (value != field) { field = value; if (!loading) onStatus(this, value) } }
         val events = mutableListOf<JsonObject>()
         var actionsUsed = 0
         var checkpoint: JsonElement = JsonNull
@@ -171,7 +176,67 @@ class CartTasks(
         t.move("FAILED_SAFE", message, "halt")
     }
 
-    private fun own(userId: String, taskId: String): TaskRecord = tasks["$userId:$taskId"] ?: throw ApiException(ErrorCode.NOT_FOUND)
+    // ------------------------------------------------------------------ storage (5.7: table cart_tasks)
+
+    private fun load(c: java.sql.Connection, userId: String, taskId: String, lock: Boolean): TaskRecord? =
+        c.prepareStatement("select state::text from cart_tasks where task_id = ? and user_id = ?" + if (lock) " for update" else "").use { st ->
+            st.setString(1, taskId); st.setString(2, userId)
+            st.executeQuery().use { rs -> if (rs.next()) fromState(StateJson.decodeFromString(TaskState.serializer(), rs.getString(1))) else null }
+        }
+
+    private fun save(c: java.sql.Connection, t: TaskRecord) {
+        c.prepareStatement("update cart_tasks set status = ?, approved_by_session = ?, approved_at = ?, updated_at = ?, state = ?::json where task_id = ?").use { ps ->
+            ps.setString(1, t.status); ps.setString(2, t.approvedBy); ps.setTimestamp(3, t.approvedAt?.let(java.sql.Timestamp::from))
+            ps.setTimestamp(4, java.sql.Timestamp.from(clock.instant()))
+            ps.setString(5, StateJson.encodeToString(TaskState.serializer(), t.toState())); ps.setString(6, t.id)
+            ps.executeUpdate()
+        }
+    }
+
+    /** Works on one of [userId]'s tasks under a row lock (5.7); not_found when there is none. */
+    private fun <R> withTask(userId: String, taskId: String, change: (TaskRecord) -> R): R =
+        db.lockedUpdate({ c -> load(c, userId, taskId, lock = true) }, ::save, change) ?: throw ApiException(ErrorCode.NOT_FOUND)
+
+    /** Everything about a task as stored; the snapshot fields never change after creation. */
+    @kotlinx.serialization.Serializable
+    internal data class TaskState(
+        val id: String, val userId: String, val provider: String, val quoteId: String,
+        @kotlinx.serialization.Serializable(with = InstantAsString::class) val createdAt: Instant,
+        @kotlinx.serialization.Serializable(with = InstantAsString::class) val expiresAt: Instant,
+        val limits: JsonObject, val planned: List<JsonObject>, val approvedItems: List<ApprovedItem>,
+        val snapshotLines: JsonArray, val snapshotTotal: JsonElement, val phoneRuns: Boolean,
+        val status: String, val events: List<JsonObject>, val actionsUsed: Int,
+        val checkpoint: JsonElement, val needsUserAction: JsonElement, val cart: JsonElement, val failure: JsonElement,
+        val nonce: String?, val approvedBy: String?,
+        @kotlinx.serialization.Serializable(with = InstantAsString::class) val approvedAt: Instant?,
+        val pausedSeconds: Long,
+        @kotlinx.serialization.Serializable(with = InstantAsString::class) val pausedSince: Instant?,
+        val lastSeq: Int, val lastResponse: JsonObject?,
+        @kotlinx.serialization.Serializable(with = InstantAsString::class) val readyAt: Instant?,
+    )
+
+    @kotlinx.serialization.Serializable
+    internal data class ApprovedItem(val item: String, val quantity: Int)
+
+    private fun TaskRecord.toState() = TaskState(
+        id, userId, provider, quoteId, createdAt, expiresAt, limits, planned, approvedItems.map { ApprovedItem(it.first, it.second) },
+        snapshotLines, snapshotTotal, phoneRuns, status, events.toList(), actionsUsed, checkpoint, needsUserAction, cart, failure,
+        nonce, approvedBy, approvedAt, pausedSeconds, pausedSince, lastSeq, lastResponse, readyAt,
+    )
+
+    private fun fromState(s: TaskState) = TaskRecord(
+        id = s.id, userId = s.userId, provider = s.provider, quoteId = s.quoteId, createdAt = s.createdAt, expiresAt = s.expiresAt,
+        limits = s.limits, planned = s.planned, approvedItems = s.approvedItems.map { it.item to it.quantity },
+        snapshotLines = s.snapshotLines, snapshotTotal = s.snapshotTotal, phoneRuns = s.phoneRuns,
+        onStatus = { r, to -> if (to in outcomes) outcome(to, r.phoneRuns)?.increment() },
+    ).apply {
+        loading = true
+        status = s.status; events += s.events; actionsUsed = s.actionsUsed
+        checkpoint = s.checkpoint; needsUserAction = s.needsUserAction; cart = s.cart; failure = s.failure
+        nonce = s.nonce; approvedBy = s.approvedBy; approvedAt = s.approvedAt; pausedSeconds = s.pausedSeconds; pausedSince = s.pausedSince
+        lastSeq = s.lastSeq; lastResponse = s.lastResponse; readyAt = s.readyAt
+        loading = false
+    }
 
     // ------------------------------------------------------------------ create
 
@@ -202,7 +267,14 @@ class CartTasks(
         )
         // CR-002 G: a single-use nonce ties the approval to exactly this plan.
         t.nonce = "apn_" + b64(16)
-        tasks["$userId:${t.id}"] = t
+        db.connection.use { c ->
+            c.prepareStatement("insert into cart_tasks(task_id, user_id, quote_id, provider, status, created_at, updated_at, state) values (?,?,?,?,?,?,?,?::json)").use { ps ->
+                ps.setString(1, t.id); ps.setString(2, userId); ps.setString(3, t.quoteId); ps.setString(4, t.provider); ps.setString(5, t.status)
+                ps.setTimestamp(6, java.sql.Timestamp.from(t.createdAt)); ps.setTimestamp(7, java.sql.Timestamp.from(clock.instant()))
+                ps.setString(8, StateJson.encodeToString(TaskState.serializer(), t.toState()))
+                ps.executeUpdate()
+            }
+        }
         return t.json()
     }
 
@@ -227,21 +299,25 @@ class CartTasks(
     // ------------------------------------------------------------------ read
 
     /** All of [userId]'s tasks as the API shows them (data export, 5.1). */
-    fun all(userId: String): List<JsonObject> = tasks.values.filter { it.userId == userId }.sortedBy { it.createdAt }.map { it.json() }
+    fun all(userId: String): List<JsonObject> = db.connection.use { c ->
+        c.prepareStatement("select state::text from cart_tasks where user_id = ? order by created_at, task_id").use { st ->
+            st.setString(1, userId)
+            st.executeQuery().use { rs -> buildList { while (rs.next()) add(fromState(StateJson.decodeFromString(TaskState.serializer(), rs.getString(1))).json()) } }
+        }
+    }
 
     /** Deletes [userId]'s tasks and their handoff links (account deletion, 5.1). */
     fun eraseUser(userId: String) {
-        tasks.keys.removeIf { it.startsWith("$userId:") }
+        db.connection.use { c -> c.prepareStatement("delete from cart_tasks where user_id = ?").use { it.setString(1, userId); it.executeUpdate() } }
         handoffs.eraseUser(userId)
     }
 
     fun get(userId: String, taskId: String): JsonObject {
-        val t = own(userId, taskId)
-        synchronized(t) {
+        return withTask(userId, taskId) { t ->
             refresh(t)
             // Development: a task the phone doesn't run is simulated to a verified cart once it is running.
             if (!t.phoneRuns && t.status == "RUNNING") simulate(t)
-            return t.json()
+            return@withTask t.json()
         }
     }
 
@@ -275,8 +351,7 @@ class CartTasks(
     // ------------------------------------------------------------------ approve, checkpoint, stop
 
     fun approve(userId: String, sessionId: String, taskId: String, actionIds: List<String>, nonce: String): JsonObject {
-        val t = own(userId, taskId)
-        synchronized(t) {
+        return withTask(userId, taskId) { t ->
             refresh(t)
             if (nonce.isBlank() || nonce.length > 128) throw ApiException.field(ErrorCode.VALIDATION_FAILED, "approval_nonce", "invalid_format")
             when (t.status) {
@@ -293,13 +368,12 @@ class CartTasks(
             t.approvedAt = clock.instant()
             t.move("APPROVED", "Approved by you")
             if (!t.phoneRuns) t.move("RUNNING", "Started")
-            return t.json()
+            return@withTask t.json()
         }
     }
 
     fun checkpoint(userId: String, taskId: String, checkpointId: String, decision: String): JsonObject {
-        val t = own(userId, taskId)
-        synchronized(t) {
+        return withTask(userId, taskId) { t ->
             refresh(t)
             val open = (t.checkpoint as? JsonObject)?.str("checkpoint_id")
             if (t.status != "CHECKPOINT" || open != checkpointId) throw ApiException(ErrorCode.TASK_STATE_CONFLICT)
@@ -307,15 +381,14 @@ class CartTasks(
             t.checkpoint = JsonNull
             if (decision == "approve") t.move("RUNNING", "You chose to continue", "checkpoint_answered")
             else t.move("CANCELLED", "You chose to stop", "checkpoint_answered")
-            return t.json()
+            return@withTask t.json()
         }
     }
 
     /** The emergency stop always succeeds; a task that has already ended stays as it is. */
     fun stop(userId: String, taskId: String, reason: String): JsonObject {
-        val t = own(userId, taskId)
-        synchronized(t) {
-            if (t.status in TaskStateMachine.TERMINAL || t.status == "CART_READY") return t.json()
+        return withTask(userId, taskId) { t ->
+            if (t.status in TaskStateMachine.TERMINAL || t.status == "CART_READY") return@withTask t.json()
             t.endPause()
             t.checkpoint = JsonNull; t.needsUserAction = JsonNull
             t.move(
@@ -323,7 +396,7 @@ class CartTasks(
                 when (reason) { "emergency_stop" -> "Stopped by you (emergency stop)"; "pause_all" -> "Stopped: all automation paused"; else -> "Cancelled by you" },
                 "halt",
             )
-            return t.json()
+            return@withTask t.json()
         }
     }
 
@@ -340,16 +413,15 @@ class CartTasks(
      * paused, expired), the answer says so and the phone halts.
      */
     fun report(userId: String, sessionId: String, taskId: String, r: TaskProgressReport): JsonObject {
-        val t = own(userId, taskId)
-        synchronized(t) {
+        return withTask(userId, taskId) { t ->
             if (!t.phoneRuns) throw ApiException(ErrorCode.TASK_STATE_CONFLICT)
             val approver = t.approvedBy ?: throw ApiException(ErrorCode.TASK_STATE_CONFLICT)
             if (approver != sessionId) throw ApiException(ErrorCode.FORBIDDEN)
             limit("progress:$userId:$taskId", 120, Duration.ofMinutes(1))
-            if (r.reportSeq == t.lastSeq) return t.lastResponse!!
+            if (r.reportSeq == t.lastSeq) return@withTask t.lastResponse!!
             if (r.reportSeq < t.lastSeq) throw ApiException(ErrorCode.TASK_STATE_CONFLICT)
             refresh(t)
-            if (t.status in TaskStateMachine.TERMINAL || t.status == "CART_READY") return t.json().also { t.lastSeq = r.reportSeq; t.lastResponse = it }
+            if (t.status in TaskStateMachine.TERMINAL || t.status == "CART_READY") return@withTask t.json().also { t.lastSeq = r.reportSeq; t.lastResponse = it }
 
             val next = (t.events.maxOfOrNull { it["seq"]!!.jsonPrimitive.content.toInt() } ?: 0) + 1
             if (r.events.withIndex().any { (i, e) -> e.seq != next + i }) throw ApiException.field(ErrorCode.VALIDATION_FAILED, "events", "invalid_value")
@@ -401,7 +473,7 @@ class CartTasks(
                     t.failure = if (r.status in setOf("FAILED_SAFE", "BLOCKED_POLICY")) ApiJson.encodeToJsonElement(FailureIn.serializer(), r.failure!!) else JsonNull
                 }
             }
-            return t.json().also { t.lastSeq = r.reportSeq; t.lastResponse = it }
+            return@withTask t.json().also { t.lastSeq = r.reportSeq; t.lastResponse = it }
         }
     }
 
@@ -417,8 +489,7 @@ class CartTasks(
      * making one doesn't hand the cart off — using it does.
      */
     fun handoff(userId: String, taskId: String): JsonObject {
-        val t = own(userId, taskId)
-        synchronized(t) {
+        return withTask(userId, taskId) { t ->
             refresh(t)
             if (!t.phoneRuns && t.status == "RUNNING") simulate(t)
             if (t.status != "CART_READY" && t.status != "HANDED_OFF") throw ApiException(ErrorCode.CONFLICT)
@@ -432,7 +503,7 @@ class CartTasks(
             // handoff is bound to the provider and the person opens the app themselves.
             val pkg: String? = null
             val (token, expires) = handoffs.issue(userId, t.id, t.provider, pkg)
-            return JsonObject(
+            return@withTask JsonObject(
                 mapOf(
                     "handoff_url" to JsonPrimitive("smartcart://handoff/$token"),
                     "strategy" to JsonPrimitive(if (pkg == null) "manual" else "app_launch"),
@@ -450,10 +521,9 @@ class CartTasks(
      */
     fun redeem(userId: String, token: String, packageName: String?): JsonObject {
         val ok = handoffs.redeem(userId, token, packageName) as? HandoffTokens.Redeemed.Ok ?: throw ApiException(ErrorCode.NOT_FOUND)
-        val t = own(userId, ok.taskId)
-        synchronized(t) {
+        return withTask(userId, ok.taskId) { t ->
             if (t.status == "CART_READY") t.move("HANDED_OFF", "Opened ${name(t.provider)} cart", "handoff_created")
-            return JsonObject(
+            return@withTask JsonObject(
                 mapOf(
                     "task_id" to JsonPrimitive(t.id),
                     "provider" to JsonPrimitive(t.provider),

@@ -33,14 +33,14 @@ Phase 5 doesn't depend on partner apps, so it starts now, alongside the people-s
 |---|---|---|---|
 | 1 | External penetration test | Needs people | Security vendor, after 5.2–5.6 |
 | 2 | Full account/device session management | ✅ | Sessions screen (S-SET), `SessionsTokensTest`: list, revoke one, revoke others, reuse detection |
-| 3 | Data export/deletion workflow | **Gap found** | **5.1**: deletion never reached Phase 4 stores (synced orders, tasks, quotes, handoff links); "delete my order history" reported success and deleted nothing; export left out chat and orders |
-| 4 | Backup restore and disaster-recovery test | Open | 5.4 |
-| 5 | Complete comparison snapshot/auditability | Open | 5.7 (Phase 4 quotes and tasks live in memory) |
+| 3 | Data export/deletion workflow | ✅ 5.1 | **5.1**: deletion never reached Phase 4 stores (synced orders, tasks, quotes, handoff links); "delete my order history" reported success and deleted nothing; export left out chat and orders |
+| 4 | Backup restore and disaster-recovery test | ✅ 5.4 | `RestoreDrillTest`, runbook |
+| 5 | Complete comparison snapshot/auditability | ✅ 5.7 | Quotes, tasks, links and history in PostgreSQL; `DurabilityTest` (D-044) |
 | 6 | Provider version compatibility and canary monitoring | Needs 4.8 | Adapters carry a version (CR-005); canaries need real adapters |
-| 7 | SBOM, signing-key protection, supply-chain controls | Open | 5.2 |
-| 8 | Cost quotas and Claude circuit breakers | Partly | Per-user daily budget exists (D-022); circuit breaker and spend cap in 5.3 |
+| 7 | SBOM, signing-key protection, supply-chain controls | ✅ 5.2 | CI, SBOMs, secret scan, signing from secrets |
+| 8 | Cost quotas and Claude circuit breakers | ✅ 5.3 | Breaker, daily cap (D-040) |
 | 9 | Accessibility/partner-policy review | Needs people | R-01, R-02 |
-| 10 | Operational dashboards and alerting | Open | 5.5 |
+| 10 | Operational dashboards and alerting | ✅ 5.5 | 20 alert rules, dashboard, runbooks |
 
 ## 3. Slices (each one commit, pushed; ask before each)
 
@@ -90,3 +90,13 @@ Phase 5 doesn't depend on partner apps, so it starts now, alongside the people-s
 - **Sign-in is the expensive path** by design (Argon2id, D-018): about 40 a second on this machine at p95 458 ms. At pilot scale that is far above need; at larger scale, add instances rather than weaken hashing.
 - **The load test first ran without a connection pool** and every request soon failed with 503 as Postgres ran out of connections. Production always uses the pool; the overload answered 503 with a retry time rather than 500, as 5.6 intended.
 - **Not covered here, and why:** the audit's §17.5 phone-side cases (app killed or device rebooted mid-task, network loss during automation, partner app not installed or on the wrong screen, duplicate approval taps) are covered by the runtime and device tests of 4.1–4.5 (`TaskRunnerTest`, `AutomationRuntimeDeviceTest`, the device journeys). Database failover is the managed database's; its client-side effect (connections drop, then 503s, then recovery) is what `ChaosTest` checks.
+| 5.7 Comparison and task auditability | ✅ 29 Nov 2026 | D-044. Migration V8; quotes, cart tasks, handoff links, history imports and orders, and suggestion feedback in PostgreSQL, changed under row locks. `DurabilityTest` (4): a restart keeps everything (a link made before it still works, once); two instances racing give one approval and one redemption; one query shows snapshot → approval → outcome; 90-day retention. Found on the way: `jsonb` reordered keys, so a replayed task report wasn't byte-identical; state columns are `json`. Backend 224 tests |
+
+## 6. Where Phase 5 stands
+
+Every slice is done. The P0 list was already covered; of P1, items 2, 3, 4, 5, 7, 8 and 10 are closed by code and tests. What remains needs people:
+
+- **P1 #1, external penetration test.** Ready to brief: CI, SBOMs, runbooks, threat model and test evidence are in the repository.
+- **P1 #9, Play AccessibilityService policy and partner terms (R-01, R-02).**
+- **P1 #6, provider version compatibility and canaries:** needs the real adapters (4.8), which need the device spike.
+- **Owner actions:** the live Claude smoke run (`tools/ai-live-smoke.sh`), the release-signing secrets, confirming the proposed RPO/RTO and alert thresholds, and the privacy-notice wording on backups (R-05).

@@ -119,7 +119,7 @@ class Services(
         dataRequests.onExport("chats") { userId -> c.exportAll(userId) }
     }
     // Phase 4 data is held in memory in development; it is exported and erased like the rest (5.1).
-    val phase4 = Phase4Stubs(flags, providers, me, limiter, clock, secrets, metrics).also { p ->
+    val phase4 = Phase4Stubs(db, flags, providers, me, limiter, clock, secrets, metrics).also { p ->
         dataRequests.onErase("history") { userId -> p.eraseHistory(userId) }
         dataRequests.onErase("account") { userId -> p.eraseAll(userId) }
         dataRequests.onExport("order_history") { userId -> p.exportHistory(userId) }
@@ -139,6 +139,7 @@ fun main() {
             while (isActive) {
                 runCatching { services.dataRequests.processPending() }
                 runCatching { services.chat.purgeExpired() }
+                runCatching { services.phase4.purgeExpired() }
                 delay(30_000)
             }
         }

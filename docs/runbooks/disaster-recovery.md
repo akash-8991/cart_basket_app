@@ -16,9 +16,8 @@
 
 | Data | Where it lives | Backed up? |
 |---|---|---|
-| Accounts, sessions, refresh-token hashes, consents and their history, activity, data requests, chat (redacted), flags, provider approvals, mail outbox, **audit trail** | PostgreSQL | Yes |
+| Accounts, sessions, refresh-token hashes, consents and their history, activity, data requests, chat (redacted), flags, provider approvals, mail outbox, **audit trail**; comparisons, cart tasks, handoff links (as keyed hashes), history imports and synced orders, suggestion feedback (since 5.7) | PostgreSQL | Yes |
 | Rate-limit counters, idempotency keys | Redis (D-017) | No: nothing durable is kept there. After a restore, limits start fresh and a client retry within the outage may be treated as new |
-| Comparisons, cart tasks, handoff links, synced order history (development stubs) | Server memory | No: they go to PostgreSQL in slice 5.7, and are then covered |
 | Delivery addresses, order history kept on the phone, tokens | The phone only (CR-004, D-035) | Not by the server, by design |
 | `SMARTCART_SECRET_KEY`, JWT keys, admin token, `ANTHROPIC_API_KEY`, app signing key | The secret manager | **Separately**, never with the database backups |
 
