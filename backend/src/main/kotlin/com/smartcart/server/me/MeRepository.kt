@@ -141,6 +141,13 @@ class MeRepository(private val db: DataSource) {
     }
 
     /** Erases the account; sessions, tokens, consents, activity and requests go with it (ON DELETE CASCADE). */
+    /** Export and deletion requests not yet done: how many, and when the oldest was made. */
+    fun pendingStats(): Pair<Int, java.time.Instant?> = db.connection.use { c ->
+        c.createStatement().executeQuery("select count(*), min(created_at) from data_requests where status in ('queued', 'in_progress')").use { rs ->
+            rs.next(); rs.getInt(1) to rs.getTimestamp(2)?.toInstant()
+        }
+    }
+
     /** When [userId]'s current account was created; null if there is none. */
     fun accountCreatedAt(userId: String): java.time.Instant? = db.connection.use { c ->
         c.prepareStatement("select created_at from users where user_id = ?").use { st ->

@@ -17,7 +17,16 @@ import java.util.concurrent.ConcurrentHashMap
  *
  * A link is redeemed with `POST /v1/deep-links/redeem` (CR-006), which uses [redeem].
  */
-class HandoffTokens(private val secrets: Secrets, private val clock: Clock, private val ttl: Duration = TTL) {
+class HandoffTokens(
+    private val secrets: Secrets,
+    private val clock: Clock,
+    private val ttl: Duration = TTL,
+    private val metrics: io.micrometer.core.instrument.MeterRegistry? = null,
+) {
+    // 5.5: redemptions by outcome; forged or someone else's links are the ones to watch (A-08).
+    private val outcomes = listOf("ok", "malformed", "unknown", "forged", "other_user", "expired", "other_app", "used")
+    init { outcomes.forEach { counted(it, 0.0) } }
+    private fun counted(outcome: String, by: Double = 1.0) { metrics?.counter("smartcart_handoff_redemptions_total", "outcome", outcome)?.increment(by) }
     private class Grant(val userId: String, val taskId: String, val provider: String, val packageName: String?, val expiresAt: Instant) {
         @Volatile var used = false
     }
@@ -56,7 +65,11 @@ class HandoffTokens(private val secrets: Secrets, private val clock: Clock, priv
     }
 
     /** Checks a token presented by [userId] for [packageName] and uses it up. */
-    fun redeem(userId: String, token: String, packageName: String?): Redeemed {
+    fun redeem(userId: String, token: String, packageName: String?): Redeemed = check(userId, token, packageName).also { r ->
+        counted(when (r) { is Redeemed.Ok -> "ok"; is Redeemed.Refused -> r.why.replace(' ', '_') })
+    }
+
+    private fun check(userId: String, token: String, packageName: String?): Redeemed {
         if (!TOKEN.matches(token)) return Redeemed.Refused("malformed")
         val g = grants[key(token)] ?: return Redeemed.Refused("unknown")
         if (!MessageDigest.isEqual(token.drop(22).toByteArray(), sign(token.take(22), g).toByteArray())) return Redeemed.Refused("forged")

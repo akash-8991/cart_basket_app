@@ -1,0 +1,153 @@
+# Phase 5.5: alert rules for the SmartCart server (scrape job "smartcart", GET /metrics).
+# Every alert has a severity (page = act now, any hour; warn = act within the working day), a summary, and a runbook.
+# Thresholds are starting points for the pilot; tune them from real traffic. Checked in CI by promtool and by
+# backend MonitoringRulesTest (every metric and audit action named here really exists).
+groups:
+  - name: smartcart-availability
+    rules:
+      - alert: SmartCartDown
+        expr: up{job="smartcart"} == 0
+        for: 2m
+        labels: { severity: page }
+        annotations:
+          summary: "A SmartCart server instance isn't answering scrapes."
+          runbook_url: https://github.com/akash-8991/cart_basket_app/blob/main/docs/runbooks/service-health.md#server-down
+
+      - alert: SmartCartHighErrorRate
+        expr: |
+          sum(rate(ktor_http_server_requests_seconds_count{job="smartcart",status=~"5.."}[5m]))
+            / clamp_min(sum(rate(ktor_http_server_requests_seconds_count{job="smartcart"}[5m])), 0.001) > 0.02
+        for: 10m
+        labels: { severity: page }
+        annotations:
+          summary: "More than 2% of requests are failing with server errors."
+          runbook_url: https://github.com/akash-8991/cart_basket_app/blob/main/docs/runbooks/service-health.md#server-errors
+
+      - alert: SmartCartSlowResponses
+        expr: |
+          histogram_quantile(0.95, sum by (le) (rate(ktor_http_server_requests_seconds_bucket{job="smartcart",route!~"/metrics|/healthz.*"}[5m]))) > 1.5
+        for: 15m
+        labels: { severity: warn }
+        annotations:
+          summary: "95th-percentile response time is over 1.5 s."
+          runbook_url: https://github.com/akash-8991/cart_basket_app/blob/main/docs/runbooks/service-health.md#slow-responses
+
+      - alert: SmartCartRateLimitingSpike
+        expr: sum(rate(ktor_http_server_requests_seconds_count{job="smartcart",status="429"}[5m])) * 60 > 120
+        for: 10m
+        labels: { severity: warn }
+        annotations:
+          summary: "More than 120 requests a minute are being rate-limited."
+          runbook_url: https://github.com/akash-8991/cart_basket_app/blob/main/docs/runbooks/account-takeover.md#rate-limiting-spike
+
+  - name: smartcart-security
+    rules:
+      - alert: SmartCartLoginFailureSpike
+        expr: sum(rate(smartcart_audit_events_total{job="smartcart",action="auth.login",outcome="invalid_credentials"}[5m])) * 60 > 30
+        for: 10m
+        labels: { severity: warn }
+        annotations:
+          summary: "More than 30 failed sign-ins a minute: possible credential stuffing."
+          runbook_url: https://github.com/akash-8991/cart_basket_app/blob/main/docs/runbooks/account-takeover.md#failed-sign-ins
+
+      - alert: SmartCartLockoutSpike
+        expr: sum(increase(smartcart_audit_events_total{job="smartcart",action="auth.lockout"}[15m])) > 10
+        labels: { severity: warn }
+        annotations:
+          summary: "More than 10 accounts locked in 15 minutes."
+          runbook_url: https://github.com/akash-8991/cart_basket_app/blob/main/docs/runbooks/account-takeover.md#failed-sign-ins
+
+      - alert: SmartCartRefreshTokenReuse
+        expr: sum(increase(smartcart_audit_events_total{job="smartcart",action="auth.refresh",outcome=~"reuse_detected|device_mismatch"}[15m])) > 0
+        labels: { severity: warn }
+        annotations:
+          summary: "A used or other-device refresh token was presented: possible token theft (the session family was revoked)."
+          runbook_url: https://github.com/akash-8991/cart_basket_app/blob/main/docs/runbooks/account-takeover.md#stolen-tokens
+
+      - alert: SmartCartRecoverySpike
+        expr: sum(rate(smartcart_audit_events_total{job="smartcart",action="auth.recovery_requested"}[10m])) * 60 > 20
+        for: 10m
+        labels: { severity: warn }
+        annotations:
+          summary: "More than 20 password-recovery requests a minute."
+          runbook_url: https://github.com/akash-8991/cart_basket_app/blob/main/docs/runbooks/account-takeover.md#recovery-abuse
+
+      - alert: SmartCartHandoffLinkAbuse
+        expr: sum(increase(smartcart_handoff_redemptions_total{job="smartcart",outcome=~"forged|other_user"}[15m])) > 0
+        labels: { severity: warn }
+        annotations:
+          summary: "A forged handoff link, or someone else's, was presented (threat model A-08)."
+          runbook_url: https://github.com/akash-8991/cart_basket_app/blob/main/docs/runbooks/account-takeover.md#handoff-link-abuse
+
+      - alert: SmartCartAuditTrailFailing
+        expr: sum(increase(smartcart_audit_write_failures_total{job="smartcart"}[5m])) > 0
+        labels: { severity: page }
+        annotations:
+          summary: "Audit entries can't be written."
+          runbook_url: https://github.com/akash-8991/cart_basket_app/blob/main/docs/runbooks/audit-trail-failure.md
+
+  - name: smartcart-claude
+    rules:
+      - alert: SmartCartClaudeCircuitOpen
+        expr: max(smartcart_ai_circuit_state{job="smartcart"}) == 1
+        for: 5m
+        labels: { severity: warn }
+        annotations:
+          summary: "Claude keeps failing; chat is answering without it."
+          runbook_url: https://github.com/akash-8991/cart_basket_app/blob/main/docs/runbooks/claude.md#circuit-open
+
+      - alert: SmartCartClaudeSpendCapReached
+        expr: sum(increase(smartcart_ai_calls_total{job="smartcart",outcome="spend_cap"}[15m])) > 0
+        labels: { severity: warn }
+        annotations:
+          summary: "The daily Claude call cap was reached; chat is answering without it."
+          runbook_url: https://github.com/akash-8991/cart_basket_app/blob/main/docs/runbooks/claude.md#cost-spike
+
+      - alert: SmartCartClaudeCallVolumeHigh
+        expr: sum(increase(smartcart_ai_calls_total{job="smartcart",outcome!~"disabled|no_consent|budget|spend_cap|circuit_open"}[1h])) > 1500
+        labels: { severity: warn }
+        annotations:
+          summary: "More than 1,500 Claude calls in an hour: on course for the daily cap."
+          runbook_url: https://github.com/akash-8991/cart_basket_app/blob/main/docs/runbooks/claude.md#cost-spike
+
+      - alert: SmartCartClaudeOutputRefused
+        expr: sum(increase(smartcart_ai_calls_total{job="smartcart",outcome=~"unsafe_claim|link_in_reply|sensitive_output|prompt_leak"}[1h])) > 10
+        labels: { severity: warn }
+        annotations:
+          summary: "The gateway refused more than 10 unsafe Claude answers in an hour: possible prompt-injection campaign."
+          runbook_url: https://github.com/akash-8991/cart_basket_app/blob/main/docs/runbooks/claude.md#refused-output
+
+  - name: smartcart-automation
+    rules:
+      - alert: SmartCartCartTaskFailures
+        expr: |
+          sum(increase(smartcart_cart_tasks_total{job="smartcart",status=~"failed_safe|blocked_policy"}[1h]))
+            / clamp_min(sum(increase(smartcart_cart_tasks_total{job="smartcart",status!="cart_ready"}[1h])), 1) > 0.2
+          and sum(increase(smartcart_cart_tasks_total{job="smartcart",status!="cart_ready"}[1h])) >= 10
+        labels: { severity: warn }
+        annotations:
+          summary: "More than 20% of cart tasks ended failed or blocked in the last hour."
+          runbook_url: https://github.com/akash-8991/cart_basket_app/blob/main/docs/runbooks/provider-adapter-malfunction.md
+
+  - name: smartcart-data
+    rules:
+      - alert: SmartCartDataRequestsWaiting
+        expr: max(smartcart_data_requests_oldest_pending_seconds{job="smartcart"}) > 86400
+        labels: { severity: warn }
+        annotations:
+          summary: "An export or deletion request has waited more than a day."
+          runbook_url: https://github.com/akash-8991/cart_basket_app/blob/main/docs/runbooks/data-requests.md
+
+      - alert: SmartCartDataRequestsOverdue
+        expr: max(smartcart_data_requests_oldest_pending_seconds{job="smartcart"}) > 432000
+        labels: { severity: page }
+        annotations:
+          summary: "An export or deletion request has waited more than 5 days (exports are promised within 7)."
+          runbook_url: https://github.com/akash-8991/cart_basket_app/blob/main/docs/runbooks/data-requests.md
+
+      - alert: SmartCartDataRequestFailed
+        expr: sum(increase(smartcart_audit_events_total{job="smartcart",action=~"data.export_completed|data.delete_completed",outcome="failed"}[1h])) > 0
+        labels: { severity: warn }
+        annotations:
+          summary: "An export or deletion request failed."
+          runbook_url: https://github.com/akash-8991/cart_basket_app/blob/main/docs/runbooks/data-requests.md

@@ -57,7 +57,13 @@ class HistoryImports(
     private val limiter: RateLimiter,
     private val clock: Clock,
     private val secrets: Secrets,
+    private val metrics: io.micrometer.core.instrument.MeterRegistry? = null,
 ) {
+    init {
+        // 5.5: registered up front so dashboards and alerts start from zero.
+        for (st in listOf("running", "completed", "failed", "skipped")) for (w in listOf("true", "false"))
+            metrics?.counter("smartcart_history_batches_total", "status", st, "with_orders", w)
+    }
     private class Session(
         val id: String,
         val userId: String,
@@ -144,6 +150,8 @@ class HistoryImports(
             // Consent can be withdrawn at any time; once it is, nothing more is taken for that app.
             if ("history.${b.provider}" !in me.grantedKeys(userId)) throw ApiException(ErrorCode.CONSENT_REQUIRED)
             if (b.orders.isNotEmpty()) acceptOrders(s, b)
+            // 5.5: each app's import as reported, and whether it carried orders.
+            metrics?.counter("smartcart_history_batches_total", "status", b.status, "with_orders", (b.orders.isNotEmpty()).toString())?.increment()
 
             val name = ProviderRegistry.find(b.provider)?.displayName ?: b.provider
             s.providers[b.provider] = provider(b.provider, b.status, b.ordersFound, b.confidence, failureText(b.failureReason, name))

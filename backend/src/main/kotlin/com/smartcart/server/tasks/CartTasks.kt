@@ -68,7 +68,14 @@ class CartTasks(
     private val limiter: RateLimiter,
     private val clock: Clock,
     private val handoffs: HandoffTokens,
+    private val metrics: io.micrometer.core.instrument.MeterRegistry? = null,
 ) {
+    // 5.5: how tasks end (and reach a ready cart), by who ran them; registered up front so alerts start from zero.
+    private val outcomes = listOf("CART_READY", "HANDED_OFF", "CANCELLED", "EXPIRED", "FAILED_SAFE", "BLOCKED_POLICY")
+    private fun outcome(status: String, phone: Boolean) =
+        metrics?.counter("smartcart_cart_tasks_total", "status", status.lowercase(), "runs_on", if (phone) "device" else "server")
+
+    init { outcomes.forEach { o -> listOf(true, false).forEach { outcome(o, it) } } }
     private val random = SecureRandom()
     private val tasks = ConcurrentHashMap<String, TaskRecord>() // "<user>:<task>"
 
@@ -88,8 +95,11 @@ class CartTasks(
         val snapshotTotal: JsonElement,
         /** The phone runs this task and reports its progress; otherwise it is simulated (development). */
         val phoneRuns: Boolean,
+        /** Told of every status change (metrics, 5.5). */
+        val onStatus: (TaskRecord, String) -> Unit = { _, _ -> },
     ) {
         var status = "AWAITING_APPROVAL"
+            set(value) { if (value != field) { field = value; onStatus(this, value) } }
         val events = mutableListOf<JsonObject>()
         var actionsUsed = 0
         var checkpoint: JsonElement = JsonNull
@@ -186,6 +196,7 @@ class CartTasks(
             planned = plan(provider, lines, ride),
             approvedItems = lines.map { l -> listOfNotNull(l.str("matched_name") ?: l.str("requested_name"), l.str("matched_size")).joinToString(" ").lowercase() to (l["quantity"]?.jsonPrimitive?.content?.toInt() ?: 1) },
             snapshotLines = JsonArray(lines), snapshotTotal = result["total_estimate"] ?: JsonNull, phoneRuns = phoneRuns,
+            onStatus = { r, to -> if (to in outcomes) outcome(to, r.phoneRuns)?.increment() },
         )
         // CR-002 G: a single-use nonce ties the approval to exactly this plan.
         t.nonce = "apn_" + b64(16)

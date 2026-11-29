@@ -63,6 +63,10 @@ tasks.test {
     useJUnitPlatform()
     systemProperty("contractsDir", contractsDir.absolutePath)
     inputs.dir(contractsDir).withPropertyName("contracts").withPathSensitivity(PathSensitivity.RELATIVE)
+    // Read by MonitoringRulesTest and RestoreDrillTest (5.4–5.5): a change to them reruns the tests.
+    inputs.dir(rootProject.file("../ops")).withPropertyName("ops").withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs.dir(rootProject.file("../docs/runbooks")).withPropertyName("runbooks").withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs.files(fileTree(rootProject.file("../tools")) { include("db-*.sh") }).withPropertyName("dbScripts").withPathSensitivity(PathSensitivity.RELATIVE)
     testLogging { events("failed"); exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL }
 }
 

@@ -106,3 +106,7 @@ Without `-Psmartcart.backendUrl` the app keeps using the fixture fakes. With it,
 Operational endpoints (not in the public contract): `/healthz` (process up), `/readyz` (database reachable), `/metrics`.
 
 Every response carries `X-Correlation-Id` (the client's UUID, or a generated one) and `Cache-Control: no-store`. Logs are one JSON object per line with the correlation ID.
+
+### Monitoring (Phase 5.5)
+
+`GET /metrics` (Prometheus format; scrape job `smartcart`). Alert rules: `ops/prometheus/alerts.yml`; dashboard: `ops/grafana/smartcart-overview.json`; runbooks: `docs/runbooks/`.

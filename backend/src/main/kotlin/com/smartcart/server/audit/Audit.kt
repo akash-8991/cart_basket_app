@@ -23,8 +23,11 @@ class IpHasher(key: ByteArray) {
  * Append-only audit trail (table audit_log, protected by a trigger). [detail] holds IDs and codes only —
  * never passwords, tokens, emails or free text from users.
  */
-class Audit(private val db: DataSource) {
+class Audit(private val db: DataSource, private val metrics: io.micrometer.core.instrument.MeterRegistry? = null) {
     private val log = LoggerFactory.getLogger(Audit::class.java)
+    // 5.5: every audited action is also counted (action and outcome are fixed codes, so labels stay bounded);
+    // a write that fails is counted too, since the trail must never fail silently.
+    private val writeFailures = metrics?.counter("smartcart_audit_write_failures_total")
 
     fun record(action: String, outcome: String, ctx: RequestContext, actor: String? = null, target: String? = null, detail: Map<String, String> = emptyMap()) {
         runCatching {
@@ -38,6 +41,10 @@ class Audit(private val db: DataSource) {
                     st.executeUpdate()
                 }
             }
-        }.onFailure { log.error("audit write failed for action={}", action, it) }
+        }.onFailure {
+            log.error("audit write failed for action={}", action, it)
+            writeFailures?.increment()
+        }
+        metrics?.counter("smartcart_audit_events_total", "action", action, "outcome", outcome)?.increment()
     }
 }

@@ -35,6 +35,26 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: gradle/actions/wrapper-validation@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
 
+  monitoring:
+    name: Alert rules and dashboard
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      PROMETHEUS_VERSION: "3.16.0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: promtool check rules (download verified against the release's checksums)
+        run: |
+          f="prometheus-${PROMETHEUS_VERSION}.linux-amd64.tar.gz"
+          base="https://github.com/prometheus/prometheus/releases/download/v${PROMETHEUS_VERSION}"
+          curl -fsSLO "$base/$f"
+          curl -fsSLO "$base/sha256sums.txt"
+          grep " $f\$" sha256sums.txt | sha256sum -c -
+          tar xzf "$f"
+          "prometheus-${PROMETHEUS_VERSION}.linux-amd64/promtool" check rules ops/prometheus/alerts.yml
+      - name: Dashboard is valid JSON
+        run: python3 -m json.tool ops/grafana/smartcart-overview.json > /dev/null
+
   contracts:
     name: Contracts (lint, fixtures, schemas)
     runs-on: ubuntu-latest

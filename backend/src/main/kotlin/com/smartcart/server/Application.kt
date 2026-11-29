@@ -87,8 +87,14 @@ class Services(
         config.jwtPrivateKey?.let { SigningKeys.fromBase64(it, config.jwtPublicKey!!) } ?: SigningKeys.generate(),
         clock,
     )
-    val audit = Audit(db)
-    private val meRepo = MeRepository(db)
+    val audit = Audit(db, metrics)
+    private val meRepo = MeRepository(db).also { r ->
+        // 5.5: the data-request backlog (exports owed within 7 days, deletions within 30).
+        io.micrometer.core.instrument.Gauge.builder("smartcart_data_requests_pending") { r.pendingStats().first.toDouble() }.register(metrics)
+        io.micrometer.core.instrument.Gauge.builder("smartcart_data_requests_oldest_pending_seconds") {
+            r.pendingStats().second?.let { java.time.Duration.between(it, clock.instant()).seconds.toDouble() } ?: 0.0
+        }.register(metrics)
+    }
     val flags = Flags(db, clock, Duration.ofSeconds(config.flagCacheSeconds)).also { it.seed(Flags.catalogue()) }
     val providerApprovals = ProviderApprovals(db)
     val providers = ProviderService(flags, providerApprovals, meRepo, config.requireProviderApproval)
@@ -102,7 +108,7 @@ class Services(
         dataRequests.onExport("chats") { userId -> c.exportAll(userId) }
     }
     // Phase 4 data is held in memory in development; it is exported and erased like the rest (5.1).
-    val phase4 = Phase4Stubs(flags, providers, me, limiter, clock, secrets).also { p ->
+    val phase4 = Phase4Stubs(flags, providers, me, limiter, clock, secrets, metrics).also { p ->
         dataRequests.onErase("history") { userId -> p.eraseHistory(userId) }
         dataRequests.onErase("account") { userId -> p.eraseAll(userId) }
         dataRequests.onExport("order_history") { userId -> p.exportHistory(userId) }
@@ -131,7 +137,11 @@ fun main() {
 
 fun Application.module(services: Services) {
     installHttp()
-    install(MicrometerMetrics) { registry = services.metrics }
+    install(MicrometerMetrics) {
+        registry = services.metrics
+        // 5.5: histogram buckets, so latency alerts and dashboards can use percentiles across instances.
+        distributionStatisticConfig = io.micrometer.core.instrument.distribution.DistributionStatisticConfig.builder().percentilesHistogram(true).build()
+    }
     installAuthentication(services)
 
     routing {

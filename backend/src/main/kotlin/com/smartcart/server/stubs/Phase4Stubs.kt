@@ -50,6 +50,7 @@ class Phase4Stubs(
     private val limiter: RateLimiter,
     private val clock: Clock,
     secrets: Secrets,
+    metrics: io.micrometer.core.instrument.MeterRegistry? = null,
 ) {
     private val json = Json { ignoreUnknownKeys = true }
     private val random = SecureRandom()
@@ -63,8 +64,8 @@ class Phase4Stubs(
     }
 
     private val quotes = ConcurrentHashMap<String, QuoteState>()          // "<user>:<quote>"
-    private val tasks = CartTasks(flags, providers, me, limiter, clock, HandoffTokens(secrets, clock))
-    private val history = com.smartcart.server.history.HistoryImports(flags, me, limiter, clock, secrets)
+    private val tasks = CartTasks(flags, providers, me, limiter, clock, HandoffTokens(secrets, clock, metrics = metrics), metrics)
+    private val history = com.smartcart.server.history.HistoryImports(flags, me, limiter, clock, secrets, metrics)
 
     private fun fixture(path: String): JsonObject =
         json.parseToJsonElement(Phase4Stubs::class.java.getResourceAsStream("/contracts/fixtures/$path")!!.readAllBytes().decodeToString()).jsonObject
