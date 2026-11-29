@@ -68,8 +68,10 @@ jobs:
           distribution: temurin
           java-version: "21"
       - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
-      # The live Claude smoke test skips itself: CI has no ANTHROPIC_API_KEY.
+      # The live Claude smoke test skips itself: CI has no ANTHROPIC_API_KEY. The restore drill (5.4) must run.
       - run: ./gradlew test cyclonedxBom --console=plain
+        env:
+          SMARTCART_RESTORE_DRILL: required
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:

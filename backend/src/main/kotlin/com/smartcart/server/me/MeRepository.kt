@@ -141,6 +141,14 @@ class MeRepository(private val db: DataSource) {
     }
 
     /** Erases the account; sessions, tokens, consents, activity and requests go with it (ON DELETE CASCADE). */
+    /** When [userId]'s current account was created; null if there is none. */
+    fun accountCreatedAt(userId: String): java.time.Instant? = db.connection.use { c ->
+        c.prepareStatement("select created_at from users where user_id = ?").use { st ->
+            st.setString(1, userId)
+            st.executeQuery().use { rs -> if (rs.next()) rs.getTimestamp(1).toInstant() else null }
+        }
+    }
+
     fun eraseAccount(userId: String) = db.connection.use { c ->
         c.prepareStatement("delete from users where user_id = ?").use { st -> st.setString(1, userId); st.executeUpdate() }
     }

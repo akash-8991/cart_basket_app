@@ -190,6 +190,27 @@ class DataRequestProcessor(
     /** Adds [key] to every data export, with what [exporter] returns for the person. */
     fun onExport(key: String, exporter: (userId: String) -> kotlinx.serialization.json.JsonElement) { exporters[key] = exporter }
 
+    /** A deletion someone completed: who, what ("account", "chat", "history") and when. */
+    data class CompletedDeletion(val userId: String, val scope: String, val at: java.time.Instant)
+
+    /**
+     * After restoring a backup (5.4, audit §19.2): the deletions people completed after it was taken — read from the
+     * old database's audit trail with tools/db-deletions-since.sh — are carried out again, so a restore never brings
+     * back what someone deleted. An account is erased only if it was created before its deletion, so someone who
+     * later registered the same user ID keeps theirs. Returns how many were carried out.
+     */
+    fun replayDeletions(deletions: List<CompletedDeletion>): Int = deletions.sortedBy { it.at }.count { d ->
+        val created = repo.accountCreatedAt(d.userId) ?: return@count false
+        if (!created.isBefore(d.at)) return@count false
+        if (d.scope == "account") {
+            erasers.values.flatten().forEach { it(d.userId) }
+            repo.eraseAccount(d.userId)
+        } else {
+            erasers[d.scope].orEmpty().forEach { it(d.userId) }
+        }
+        true
+    }
+
     /** Processes queued requests; returns how many were handled. Safe to run from several instances. */
     fun processPending(max: Int = 20): Int {
         val batch = repo.claimPending(max)

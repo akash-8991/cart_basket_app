@@ -17,6 +17,7 @@ import io.ktor.client.HttpClient
 import io.ktor.client.request.bearerAuth
 import io.ktor.client.request.delete
 import io.ktor.client.request.header
+import io.ktor.client.request.post
 import io.ktor.client.request.put
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.HttpResponse
@@ -36,7 +37,11 @@ suspend fun HttpClient.admin(method: String, path: String, body: String, token: 
         contentType(ContentType.Application.Json)
         setBody(body)
     }
-    return if (method == "PUT") put(path, build) else delete(path, build)
+    return when (method) {
+        "PUT" -> put(path, build)
+        "POST" -> post(path, build)
+        else -> delete(path, build)
+    }
 }
 
 suspend fun HttpClient.setFlag(key: String, on: Boolean) =

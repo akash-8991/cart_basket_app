@@ -29,13 +29,17 @@ import kotlin.test.fail
 object TestDb {
     private val pg: EmbeddedPostgres by lazy { EmbeddedPostgres.builder().start() }
 
-    fun fresh(): DataSource {
+    fun fresh(): DataSource = empty().second.also(Database::migrate)
+
+    /** A new, empty database (no migrations): its name and a data source for it. */
+    fun empty(): Pair<String, DataSource> {
         val name = "t_" + UUID.randomUUID().toString().replace("-", "").take(16)
         pg.postgresDatabase.connection.use { it.createStatement().execute("CREATE DATABASE $name") }
-        val ds = pg.getDatabase("postgres", name)
-        Database.migrate(ds)
-        return ds
+        return name to pg.getDatabase("postgres", name)
     }
+
+    /** A libpq URL for [name] on the embedded server (user postgres, trusted locally, no password). */
+    fun url(name: String) = "postgresql://postgres@localhost:${pg.port}/$name"
 }
 
 fun testConfig(stubsPhase4: Boolean = true) = AppConfig(
@@ -71,7 +75,8 @@ fun testServices(
     clock: MutableClock = MutableClock(),
     mailer: Mailer = RecordingMailer(),
     intentModel: com.smartcart.server.chat.IntentModel = com.smartcart.server.chat.RuleBasedIntentModel(),
-) = Services(testConfig(), TestDb.fresh(), clock = clock, limiter = InMemoryRateLimiter(clock), idempotency = InMemoryIdempotencyStore(clock), mailer = mailer, intentModel = intentModel)
+    db: DataSource = TestDb.fresh(),
+) = Services(testConfig(), db, clock = clock, limiter = InMemoryRateLimiter(clock), idempotency = InMemoryIdempotencyStore(clock), mailer = mailer, intentModel = intentModel)
 
 /** Runs [block] against the real application module wired to a fresh database. */
 fun withApp(services: Services = testServices(), block: suspend ApplicationTestBuilder.(Services) -> Unit) =

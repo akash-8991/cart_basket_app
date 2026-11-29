@@ -17,6 +17,7 @@ import io.ktor.server.response.respond
 import io.ktor.server.routing.Route
 import io.ktor.server.routing.delete
 import io.ktor.server.routing.get
+import io.ktor.server.routing.post
 import io.ktor.server.routing.put
 import io.ktor.server.routing.route
 import kotlinx.serialization.Serializable
@@ -27,6 +28,9 @@ import java.security.MessageDigest
 @Serializable data class SetFlagRequest(val enabled: Boolean, val reason: String)
 @Serializable data class ApproveProviderRequest(val adapterVersion: String, val approvedBy: String, val recordUrl: String, val reason: String)
 @Serializable data class RevokeApprovalRequest(val reason: String)
+@Serializable data class ReplayDeletion(val userId: String, val scope: String, val at: String)
+@Serializable data class ReplayDeletionsRequest(val deletions: List<ReplayDeletion>, val reason: String)
+@Serializable data class ReplayDeletionsResult(val replayed: Int)
 
 /**
  * Operator API (not part of the public contract): flip flags and kill switches, record provider
@@ -62,6 +66,22 @@ fun Route.adminRoutes(s: Services) {
             s.audit.record("admin.provider_approved", "approved", call.adminContext(s), actor = "operator:$op", target = key,
                 detail = mapOf("adapter_version" to req.adapterVersion, "approved_by" to req.approvedBy, "record_url" to req.recordUrl, "reason" to req.reason.take(200)))
             call.respond(HttpStatusCode.NoContent)
+        }
+
+        // After a restore (docs/runbooks/disaster-recovery.md): redo the deletions completed after the backup was taken,
+        // as listed from the old database by tools/db-deletions-since.sh.
+        post("/data/replay-deletions") {
+            val op = call.operator(token)
+            val req = call.receive<ReplayDeletionsRequest>()
+            if (req.reason.isBlank()) throw ApiException.field(ErrorCode.VALIDATION_FAILED, "reason", "required")
+            val list = req.deletions.map { d ->
+                if (d.scope !in setOf("account", "chat", "history")) throw ApiException.field(ErrorCode.VALIDATION_FAILED, "deletions.scope", "invalid_value")
+                val at = runCatching { java.time.Instant.parse(d.at) }.getOrNull() ?: throw ApiException.field(ErrorCode.VALIDATION_FAILED, "deletions.at", "invalid_format")
+                com.smartcart.server.me.DataRequestProcessor.CompletedDeletion(d.userId, d.scope, at)
+            }
+            val n = io { s.dataRequests.replayDeletions(list) }
+            s.audit.record("admin.deletions_replayed", "success", call.adminContext(s), actor = "operator:$op", detail = mapOf("listed" to list.size.toString(), "replayed" to n.toString(), "reason" to req.reason.take(200)))
+            call.respond(ReplayDeletionsResult(n))
         }
 
         delete("/providers/{key}/approval") {
