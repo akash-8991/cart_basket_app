@@ -56,7 +56,8 @@ jobs:
 
   backend:
     name: Backend tests and SBOM
-    runs-on: ubuntu-latest
+    # Pinned: Ubuntu 24.04 ships the PostgreSQL 16 client tools the restore drill needs (the test server is 16).
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     defaults:
       run:
