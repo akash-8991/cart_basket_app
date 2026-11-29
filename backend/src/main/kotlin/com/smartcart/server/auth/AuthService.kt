@@ -22,19 +22,24 @@ data class IssuedSession(val userId: String, val sessionId: String, val accessTo
 
 data class IssuedTokens(val accessToken: String, val refreshToken: String)
 
-/** Rate-limit and lockout settings (threat model A-01, A-02). */
+/**
+ * Rate-limit and lockout settings (threat model A-01, A-02; audit §5.3, reviewed in 5.6 / D-043). Per-IP limits are
+ * kept looser than the audit's suggestion because Indian mobile carriers put many people behind one IP (CGNAT);
+ * the per-account and per-device limits do the main work, as the audit says they should.
+ */
 object Limits {
-    val LOGIN_PER_IP = 30 to Duration.ofMinutes(10)
-    val LOGIN_PER_DEVICE = 20 to Duration.ofMinutes(10)
+    val LOGIN_PER_IP = 30 to Duration.ofMinutes(15)
+    val LOGIN_PER_DEVICE = 20 to Duration.ofMinutes(15)
     const val FAILURES_BEFORE_LOCK = 5
     val FAILURE_WINDOW: Duration = Duration.ofMinutes(15)
     val FIRST_LOCK: Duration = Duration.ofSeconds(30)
     val MAX_LOCK: Duration = Duration.ofMinutes(15)
     val REGISTER_PER_IP = 10 to Duration.ofHours(1)
+    val REGISTER_PER_DEVICE = 3 to Duration.ofHours(1)
     val RECOVERY_PER_IP = 5 to Duration.ofMinutes(30)
     val RECOVERY_PER_TARGET = 3 to Duration.ofHours(1)
     val RESET_PER_IP = 10 to Duration.ofMinutes(30)
-    val REFRESH_PER_DEVICE = 60 to Duration.ofMinutes(10)
+    val REFRESH_PER_DEVICE = 30 to Duration.ofHours(1)
     const val CODE_ATTEMPTS = 5
     const val STEP_UP_ATTEMPTS = 5
     val VERIFY_PER_USER = 10 to Duration.ofHours(1)
@@ -59,13 +64,14 @@ class AuthService(
 
     fun register(userId: String, email: String, password: String, terms: String, privacy: String, device: Device, ctx: RequestContext, remember: Boolean = true): IssuedSession {
         limit("register:ip:${ctx.ipHash}", Limits.REGISTER_PER_IP)
+        limit("register:device:${device.deviceId}", Limits.REGISTER_PER_DEVICE)
         if (PasswordPolicy.isWeak(password, userId, email)) throw ApiException.field(ErrorCode.WEAK_PASSWORD, "password")
         if (!repo.createUser(userId, email, passwords.hash(password), terms, privacy)) {
             audit.record("auth.register", "user_id_unavailable", ctx, target = userId)
             throw ApiException.field(ErrorCode.USER_ID_UNAVAILABLE, "user_id")
         }
         audit.record("auth.register", "success", ctx, actor = userId)
-        sendEmailVerification(repo.findUser(userId)!!, ctx)
+        sendEmailVerification(repo.findUser(userId)!!, ctx, atRegistration = true)
         return openSession(repo.findUser(userId)!!, device, remembered = remember, ctx)
     }
 
@@ -185,11 +191,22 @@ class AuthService(
 
     // ------------------------------------------------------------------ email verification (CR-003 §2)
 
-    private fun sendEmailVerification(user: User, ctx: RequestContext) {
+    /**
+     * [atRegistration]: the account already exists, so a mail failure mustn't fail the sign-up (5.6); the person asks
+     * for a new code from the verify screen. On an explicit resend, a failure is reported so they can try again.
+     */
+    private fun sendEmailVerification(user: User, ctx: RequestContext, atRegistration: Boolean = false) {
         val now = clock.instant()
         val code = tokens.newCode()
         repo.putEmailVerification(user.userId, secrets.hmac("email-verification", "${user.userId}:$code"), now, now.plus(Limits.CHALLENGE_TTL))
-        mailer.send(user.email, MailTemplate.EMAIL_VERIFICATION_CODE, mapOf("code" to code))
+        val sent = runCatching { mailer.send(user.email, MailTemplate.EMAIL_VERIFICATION_CODE, mapOf("code" to code)) }
+        if (sent.isFailure) {
+            org.slf4j.LoggerFactory.getLogger(AuthService::class.java).error("verification mail not sent: {}", sent.exceptionOrNull()!!.javaClass.simpleName)
+            onMailFailure(MailTemplate.EMAIL_VERIFICATION_CODE)
+            audit.record("auth.email_verification_sent", "not_sent", ctx, actor = user.userId)
+            if (!atRegistration) throw ApiException(ErrorCode.SERVICE_UNAVAILABLE)
+            return
+        }
         audit.record("auth.email_verification_sent", "sent", ctx, actor = user.userId)
     }
 
@@ -219,6 +236,20 @@ class AuthService(
 
     // ------------------------------------------------------------------ recovery
 
+    /** Called on each mail that couldn't be sent (metric `smartcart_mail_failures_total`). */
+    @Volatile var onMailFailure: (MailTemplate) -> Unit = {}
+
+    /**
+     * Recovery mail goes only to matching accounts, so a failure must not change the answer: otherwise a mail
+     * outage would tell an attacker which accounts exist (A-02; found in 5.6). The failure is logged and counted.
+     */
+    private fun sendQuietly(to: String, template: MailTemplate, params: Map<String, String>) {
+        runCatching { mailer.send(to, template, params) }.onFailure {
+            org.slf4j.LoggerFactory.getLogger(AuthService::class.java).error("recovery mail not sent: {}", it.javaClass.simpleName)
+            onMailFailure(template)
+        }
+    }
+
     /** Always returns a challenge ID; only a matching user ID + email gets a code by email (A-02). */
     fun forgotPassword(userId: String, email: String, ctx: RequestContext): String {
         limit("recovery:ip:${ctx.ipHash}", Limits.RECOVERY_PER_IP)
@@ -229,7 +260,7 @@ class AuthService(
         if (user != null && user.email.equals(email, ignoreCase = true)) {
             val code = tokens.newCode()
             repo.createChallenge(challengeId, user.userId, codeHash(challengeId, code), now, now.plus(Limits.CHALLENGE_TTL))
-            mailer.send(user.email, MailTemplate.PASSWORD_RESET_CODE, mapOf("code" to code, "user_id" to user.userId))
+            sendQuietly(user.email, MailTemplate.PASSWORD_RESET_CODE, mapOf("code" to code, "user_id" to user.userId))
             audit.record("auth.recovery_requested", "sent", ctx, target = user.userId)
         } else {
             audit.record("auth.recovery_requested", "no_match", ctx)
@@ -241,7 +272,7 @@ class AuthService(
         limit("recovery:ip:${ctx.ipHash}", Limits.RECOVERY_PER_IP)
         limit("recovery:target:${email.lowercase()}", Limits.RECOVERY_PER_TARGET)
         val ids = repo.userIdsForEmail(email)
-        if (ids.isNotEmpty()) mailer.send(email, MailTemplate.USER_ID_REMINDER, mapOf("user_ids" to ids.joinToString(", ")))
+        if (ids.isNotEmpty()) sendQuietly(email, MailTemplate.USER_ID_REMINDER, mapOf("user_ids" to ids.joinToString(", ")))
         audit.record("auth.user_id_reminder", if (ids.isEmpty()) "no_match" else "sent", ctx)
         return secrets.signedChallengeId(clock.instant())
     }

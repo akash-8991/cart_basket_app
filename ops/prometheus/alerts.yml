@@ -40,6 +40,21 @@ groups:
           summary: "More than 120 requests a minute are being rate-limited."
           runbook_url: https://github.com/akash-8991/cart_basket_app/blob/main/docs/runbooks/account-takeover.md#rate-limiting-spike
 
+      - alert: SmartCartRedisFallback
+        expr: sum(increase(smartcart_redis_fallback_total{job="smartcart"}[5m])) > 0
+        for: 5m
+        labels: { severity: warn }
+        annotations:
+          summary: "Redis is failing; rate limits and idempotency are held per instance until it's back."
+          runbook_url: https://github.com/akash-8991/cart_basket_app/blob/main/docs/runbooks/service-health.md#redis-down
+
+      - alert: SmartCartMailFailing
+        expr: sum(increase(smartcart_mail_failures_total{job="smartcart"}[15m])) > 0
+        labels: { severity: warn }
+        annotations:
+          summary: "Recovery or verification emails couldn't be sent."
+          runbook_url: https://github.com/akash-8991/cart_basket_app/blob/main/docs/runbooks/service-health.md#mail-failing
+
   - name: smartcart-security
     rules:
       - alert: SmartCartLoginFailureSpike

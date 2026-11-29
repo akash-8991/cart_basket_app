@@ -76,6 +76,13 @@ fun Application.installHttp() {
         exception<BadRequestException> { call, _ -> call.respondError(ErrorCode.VALIDATION_FAILED) }
         exception<SerializationException> { call, _ -> call.respondError(ErrorCode.VALIDATION_FAILED) }
         exception<Throwable> { call, e ->
+            // 5.6: the database unreachable (pool timeout, connection refused or lost) is an outage, not a bug:
+            // answer 503 with a retry time so apps back off, and log it as such.
+            if (e.isDatabaseUnavailable()) {
+                log.error("Database unavailable: {}", e.javaClass.simpleName)
+                call.respondError(ErrorCode.SERVICE_UNAVAILABLE, retryAfterSeconds = 5)
+                return@exception
+            }
             log.error("Unhandled error", e)
             call.respondError(ErrorCode.INTERNAL_ERROR)
         }
@@ -83,6 +90,11 @@ fun Application.installHttp() {
         status(HttpStatusCode.MethodNotAllowed) { call, _ -> call.respondError(ErrorCode.NOT_FOUND) }
         status(HttpStatusCode.UnsupportedMediaType) { call, _ -> call.respondError(ErrorCode.VALIDATION_FAILED) }
     }
+}
+
+/** The database couldn't be reached (pool timeout, connection refused or lost): an outage, answered as 503 (5.6). */
+fun Throwable.isDatabaseUnavailable(): Boolean = generateSequence(this) { it.cause }.any {
+    it is java.sql.SQLTransientConnectionException || (it is java.sql.SQLException && it.sqlState?.startsWith("08") == true)
 }
 
 suspend fun ApplicationCall.respondError(code: ErrorCode, fieldErrors: List<FieldError>? = null, retryAfterSeconds: Int? = null) {

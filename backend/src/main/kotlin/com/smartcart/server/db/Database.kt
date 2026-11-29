@@ -14,6 +14,9 @@ object Database {
             username = cfg.user
             password = cfg.password
             maximumPoolSize = cfg.maxPoolSize
+            // 5.6: when the database is unreachable, fail in 3 s (answered as 503) rather than hold requests 30 s.
+            connectionTimeout = 3_000
+            validationTimeout = 1_000
             isAutoCommit = true
             poolName = "smartcart"
         },

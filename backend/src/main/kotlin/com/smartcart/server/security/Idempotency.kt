@@ -54,7 +54,8 @@ class InMemoryIdempotencyStore(private val clock: Clock = Clock.systemUTC()) : I
 }
 
 class RedisIdempotencyStore(url: String) : IdempotencyStore, AutoCloseable {
-    private val client = RedisClient.create(url)
+    // A command that takes longer than this fails, and FailSafe answers from memory instead (5.6).
+    private val client = RedisClient.create(io.lettuce.core.RedisURI.create(url).apply { timeout = java.time.Duration.ofMillis(500) })
     private val connection = client.connect()
     private val redis: RedisCommands<String, String> = connection.sync()
     private fun k(scope: String, key: String) = "idem:$scope:$key"

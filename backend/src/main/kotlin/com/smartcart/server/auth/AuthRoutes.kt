@@ -1,5 +1,6 @@
 package com.smartcart.server.auth
 
+import com.smartcart.server.http.isDatabaseUnavailable
 import com.smartcart.server.Services
 import com.smartcart.server.audit.RequestContext
 import com.smartcart.server.http.ApiException
@@ -47,6 +48,8 @@ fun ApplicationCall.user(): UserPrincipal = principal<UserPrincipal>() ?: throw 
  * Bearer access tokens (D-018). A token is accepted only while its session is still active, so logout,
  * "sign out other devices" and password reset take effect immediately, not at token expiry.
  */
+private val DATABASE_DOWN = io.ktor.util.AttributeKey<Boolean>("smartcart.databaseDown")
+
 fun Application.installAuthentication(s: Services) {
     install(Authentication) {
         jwt(AUTH_USER) {
@@ -54,9 +57,20 @@ fun Application.installAuthentication(s: Services) {
             validate { cred ->
                 val sid = cred.payload.getClaim("sid").asString()
                 val sub = cred.payload.subject
-                if (sid == null || sub == null) null else io { s.auth.activeSession(sid, sub) }?.let { UserPrincipal(sub, sid) }
+                if (sid == null || sub == null) null else try {
+                    io { s.auth.activeSession(sid, sub) }?.let { UserPrincipal(sub, sid) }
+                } catch (e: Exception) {
+                    // 5.6: an outage isn't an expired session. Answering 401 would make every app sign its person out.
+                    if (!e.isDatabaseUnavailable()) throw e
+                    attributes.put(DATABASE_DOWN, true)
+                    null
+                }
             }
             challenge { _, _ ->
+                if (call.attributes.getOrNull(DATABASE_DOWN) == true) {
+                    call.respondError(ErrorCode.SERVICE_UNAVAILABLE, retryAfterSeconds = 5)
+                    return@challenge
+                }
                 // A presented-but-rejected token means "refresh, then sign in"; no token means "sign in".
                 val presented = call.request.header("Authorization")?.startsWith("Bearer ", ignoreCase = true) == true
                 call.respondError(if (presented) ErrorCode.SESSION_EXPIRED else ErrorCode.UNAUTHENTICATED)

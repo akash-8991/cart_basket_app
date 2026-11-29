@@ -95,7 +95,8 @@ class HistoryImports(
         if (!flags.isOn("history.import.enabled")) throw ApiException(ErrorCode.PROVIDER_DISABLED)
         val consents = me.grantedKeys(userId)
         if (providerKeys.any { "history.$it" !in consents }) throw ApiException(ErrorCode.CONSENT_REQUIRED)
-        limit("imports:$userId", 5, Duration.ofDays(1))
+        // Audit §5.3: 2 full imports a day per provider.
+        providerKeys.distinct().forEach { limit("imports:$userId:$it", 2, Duration.ofDays(1)) }
         val providers = LinkedHashMap<String, JsonObject>()
         providerKeys.distinct().forEach { providers[it] = provider(it, "pending", 0, null, null) }
         val s = Session("imp_" + b64(9), userId, uploadMode, fields.toSet(), providers, if (uploadMode == "normalized_upload") b64(24) else null)

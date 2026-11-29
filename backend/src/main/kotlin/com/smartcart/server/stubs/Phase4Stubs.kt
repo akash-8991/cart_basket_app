@@ -113,7 +113,8 @@ class Phase4Stubs(
         lines: List<RequestedLine> = emptyList(),
     ): JsonObject {
         if (!flags.isOn("comparison.enabled")) throw ApiException(ErrorCode.SERVICE_UNAVAILABLE)
-        limit("stub:quotes:$userId", 20, Duration.ofMinutes(1))
+        // Audit §5.3: 30 comparisons an hour per person.
+        limit("quotes:$userId", 30, Duration.ofHours(1))
         val id = newId("qt")
         val created = now()
         val cart = lines.ifEmpty { SampleCatalog.sampleLines(category) }

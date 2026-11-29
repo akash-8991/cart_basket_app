@@ -18,6 +18,8 @@ import java.util.Base64
 object ChatLimits {
     val SESSIONS_PER_USER = 30 to Duration.ofHours(1)
     val MESSAGES_PER_USER = 30 to Duration.ofMinutes(1)
+    /** Audit §5.3: 60 chat requests an hour per user, on top of the per-minute burst limit. */
+    val MESSAGES_PER_USER_HOUR = 60 to Duration.ofHours(1)
     /** data-classification.md: chat content is kept 30 days. */
     val RETENTION: Duration = Duration.ofDays(30)
     val CATEGORIES = setOf("travel", "food", "grocery", "shopping")
@@ -84,6 +86,7 @@ class ChatService(
     /** One user message in, one assistant turn out. Returns the assistant message ID. */
     fun send(userId: String, req: ChatMessageRequest, ctx: RequestContext): String {
         limit("chat:messages:$userId", ChatLimits.MESSAGES_PER_USER)
+        limit("chat:messages-hour:$userId", ChatLimits.MESSAGES_PER_USER_HOUR)
         val session = session(userId, req.sessionId)
         val now = clock.instant()
         val text = Redactor.redact(req.text.trim())

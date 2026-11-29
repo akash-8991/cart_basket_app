@@ -52,7 +52,8 @@ class InMemoryRateLimiter(private val clock: Clock = Clock.systemUTC()) : RateLi
 }
 
 class RedisRateLimiter(url: String) : RateLimiter, AutoCloseable {
-    private val client = RedisClient.create(url)
+    // A command that takes longer than this fails, and FailSafe answers from memory instead (5.6).
+    private val client = RedisClient.create(io.lettuce.core.RedisURI.create(url).apply { timeout = java.time.Duration.ofMillis(500) })
     private val connection = client.connect()
     private val redis: RedisCommands<String, String> = connection.sync()
 

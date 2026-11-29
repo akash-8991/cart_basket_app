@@ -183,7 +183,9 @@ class CartTasks(
         // The same gates Phase 4 automation must pass (plan rules 3–4).
         if (!flags.isOn("automation.global.enabled") || !providers.isUsable(provider)) throw ApiException(ErrorCode.PROVIDER_DISABLED)
         if ("automation.$provider" !in me.grantedKeys(userId)) throw ApiException(ErrorCode.CONSENT_REQUIRED)
-        limit("tasks:$userId", 10, Duration.ofMinutes(10))
+        // Audit §5.3: 10 automation tasks an hour and 30 a day per person.
+        limit("tasks:$userId", 10, Duration.ofHours(1))
+        limit("tasks-day:$userId", 30, Duration.ofDays(1))
         val result = quote["provider_results"]!!.jsonArray.map { it.jsonObject }.firstOrNull { it.str("provider") == provider }
             ?: throw ApiException(ErrorCode.CONFLICT)
         val lines = result["lines"]!!.jsonArray.map { it.jsonObject }.filter { it.str("match") != "unavailable" }

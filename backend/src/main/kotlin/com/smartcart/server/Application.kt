@@ -25,6 +25,7 @@ import com.smartcart.server.auth.AuthRepository
 import com.smartcart.server.auth.AuthService
 import com.smartcart.server.auth.authRoutes
 import com.smartcart.server.auth.installAuthentication
+import com.smartcart.server.mail.MailTemplate
 import com.smartcart.server.mail.Mailer
 import com.smartcart.server.mail.OutboxMailer
 import com.smartcart.server.security.IdempotencyStore
@@ -69,8 +70,8 @@ class Services(
     val config: AppConfig,
     val db: DataSource,
     val clock: Clock = Clock.systemUTC(),
-    val limiter: RateLimiter = config.redisUrl?.let(::RedisRateLimiter) ?: InMemoryRateLimiter(clock),
-    val idempotency: IdempotencyStore = config.redisUrl?.let(::RedisIdempotencyStore) ?: InMemoryIdempotencyStore(clock),
+    val limiter: RateLimiter = config.redisUrl?.let { com.smartcart.server.security.FailSafeRateLimiter(RedisRateLimiter(it), InMemoryRateLimiter(clock), clock) } ?: InMemoryRateLimiter(clock),
+    val idempotency: IdempotencyStore = config.redisUrl?.let { com.smartcart.server.security.FailSafeIdempotencyStore(RedisIdempotencyStore(it), InMemoryIdempotencyStore(clock), clock) } ?: InMemoryIdempotencyStore(clock),
     val mailer: Mailer = OutboxMailer(db),
     val passwords: Passwords = Passwords(),
     val intentModel: IntentModel = if (config.aiLiveCalls) AnthropicIntentModel() else RuleBasedIntentModel(),
@@ -80,7 +81,12 @@ class Services(
         require(config.env != Env.PROD || mailer !is OutboxMailer) { "configure a real Mailer for production" }
     }
 
-    val metrics = PrometheusMeterRegistry(PrometheusConfig.DEFAULT)
+    val metrics = PrometheusMeterRegistry(PrometheusConfig.DEFAULT).also { m ->
+        // 5.6: Redis failures fall back to this instance's memory; count them (alert SmartCartRedisFallback).
+        val fallbacks = m.counter("smartcart_redis_fallback_total")
+        (limiter as? com.smartcart.server.security.FailSafeRateLimiter)?.guard?.onFallback = { fallbacks.increment() }
+        (idempotency as? com.smartcart.server.security.FailSafeIdempotencyStore)?.guard?.onFallback = { fallbacks.increment() }
+    }
     val secrets: Secrets = config.secretKey?.let { Secrets(Base64.getDecoder().decode(it)) } ?: Secrets.random()
     val ipHasher = IpHasher(secrets.subKey("ip"))
     val tokens = Tokens(
@@ -99,7 +105,12 @@ class Services(
     val providerApprovals = ProviderApprovals(db)
     val providers = ProviderService(flags, providerApprovals, meRepo, config.requireProviderApproval)
     val activity = ActivityLog(meRepo)
-    val auth = AuthService(AuthRepository(db), passwords, tokens, limiter, secrets, mailer, audit, clock, activity)
+    val auth = AuthService(AuthRepository(db), passwords, tokens, limiter, secrets, mailer, audit, clock, activity).also { a ->
+        // Registered up front so alerts start from zero.
+        listOf(MailTemplate.PASSWORD_RESET_CODE, MailTemplate.USER_ID_REMINDER, MailTemplate.EMAIL_VERIFICATION_CODE)
+            .forEach { t -> metrics.counter("smartcart_mail_failures_total", "template", t.name.lowercase()) }
+        a.onMailFailure = { t -> metrics.counter("smartcart_mail_failures_total", "template", t.name.lowercase()).increment() }
+    }
     val me = MeService(meRepo, auth, activity, limiter, audit, clock)
     val dataRequests = DataRequestProcessor(meRepo, mailer, activity, audit, clock)
     val gateway = ClaudeGateway(intentModel, flags, limiter, metrics, dailyCallCap = config.aiDailyCallCap, clock = clock)
