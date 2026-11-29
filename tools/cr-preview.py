@@ -20,6 +20,34 @@ METHODS = {"get", "put", "post", "delete", "patch"}
 BLOCK = re.compile(r"```yaml openapi-patch( all-operations)?\n(.*?)```", re.S)
 
 
+# CR-008: a ```yaml openapi-remove``` block is a list of slash-separated paths into the contract, applied after the
+# patches: "paths//v1/auth/forgot-password" removes that path ("//" keeps the URL's own slashes together),
+# "components/schemas/Profile/properties/email_verified" a property, and a last segment naming a list item
+# ("components/schemas/Profile/required/email_verified") removes that item from the list.
+REMOVE = re.compile(r"```yaml openapi-remove\n(.*?)```", re.S)
+
+
+def split_path(p):
+    head, sep, url = p.partition("//")
+    parts = [x for x in head.split("/") if x]
+    return parts + (["/" + url] if sep else [])
+
+
+def remove(spec, path):
+    *parents, last = split_path(path)
+    node = spec
+    for k in parents:
+        node = node[k]
+    if isinstance(node, list):
+        if last not in node:
+            raise SystemExit(f"openapi-remove: {path}: no such list item")
+        node.remove(last)
+    else:
+        if last not in node:
+            raise SystemExit(f"openapi-remove: {path}: nothing to remove")
+        del node[last]
+
+
 def merge(base, patch):
     for k, v in patch.items():
         if isinstance(v, dict) and isinstance(base.get(k), dict):
@@ -39,7 +67,8 @@ def main():
     spec = yaml.safe_load((ROOT / "contracts/openapi/openapi.yaml").read_text())
     applied = 0
     for cr in sorted(args.crs):
-        for every, body in BLOCK.findall(pathlib.Path(cr).read_text()):
+        text = pathlib.Path(cr).read_text()
+        for every, body in BLOCK.findall(text):
             patch = yaml.safe_load(body)
             if every:
                 for item in spec["paths"].values():
@@ -48,6 +77,10 @@ def main():
                             merge(op, patch)
             else:
                 merge(spec, patch)
+            applied += 1
+        for body in REMOVE.findall(text):
+            for path in yaml.safe_load(body):
+                remove(spec, path)
             applied += 1
     if applied == 0:
         sys.exit("no openapi-patch blocks found")
