@@ -227,7 +227,7 @@ components:
 Approvals:  Product [x]  Design [x]  Engineering [x]  Security [x]  QA [x]
             (all five confirmed by Akash, project owner, 29 Nov 2026; Security notes the accepted risk A-18)
 Decision: approved     Decision date: 2026-11-29
-Linked commits / tag:
+Linked commits / tag: a3b16e7 (draft), 71b7d62 (implementation)
 ```
 
 ## Not in this CR
