@@ -21,8 +21,8 @@ const val PASSWORD = "correct horse battery"
 
 fun device(id: String = "dev-1") = """{"device_id":"$id","platform":"android","app_version":"1.0.0","os_version":"15"}"""
 
-fun registerBody(userId: String = "priya.k", email: String = "priya@example.com", password: String = PASSWORD, deviceId: String = "dev-1") =
-    """{"user_id":"$userId","email":"$email","password":"$password","accepted_terms_version":"2026-11","accepted_privacy_version":"2026-11","device":${device(deviceId)}}"""
+fun registerBody(userId: String = "priya.k", email: String = "priya@example.com", password: String = PASSWORD, deviceId: String = "dev-1", fullName: String = "Priya Kumar") =
+    """{"user_id":"$userId","full_name":"$fullName","email":"$email","password":"$password","accepted_terms_version":"2026-11","accepted_privacy_version":"2026-11","device":${device(deviceId)}}"""
 
 fun loginBody(userId: String = "priya.k", password: String = PASSWORD, deviceId: String = "dev-1", remember: Boolean = true) =
     """{"user_id":"$userId","password":"$password","device":${device(deviceId)},"remember_device":$remember}"""

@@ -5,8 +5,6 @@ import com.smartcart.server.audit.RequestContext
 import com.smartcart.server.auth.AuthService
 import com.smartcart.server.http.ApiException
 import com.smartcart.server.http.ErrorCode
-import com.smartcart.server.mail.MailTemplate
-import com.smartcart.server.mail.Mailer
 import com.smartcart.server.security.RateLimiter
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -44,6 +42,8 @@ object Limits3 {
     val EXPORTS_PER_USER = 3 to Duration.ofDays(1)
     const val EXPORT_SLA_DAYS = 7
     const val DELETE_SLA_DAYS = 30
+    /** CR-008: a ready export can be downloaded in the app for this long. */
+    val EXPORT_DOWNLOAD: java.time.Duration = java.time.Duration.ofDays(7)
 }
 
 class MeService(
@@ -126,6 +126,17 @@ class MeService(
         }
     }
 
+    /** CR-008: an export's status and, once ready, its data; downloadable for 7 days. */
+    fun export(userId: String, requestId: String): MeRepository.ExportRow {
+        val r = repo.export(userId, requestId) ?: throw ApiException(ErrorCode.NOT_FOUND)
+        val expired = r.status == "completed" && (r.body == null || r.expiresAt?.isAfter(clock.instant()) != true)
+        return when {
+            expired -> r.copy(status = "expired", readyAt = null, expiresAt = null, body = null)
+            r.status == "completed" -> r.copy(status = "ready")
+            else -> r
+        }
+    }
+
     fun requestDeletion(userId: String, scope: String, password: String, ctx: RequestContext): DataRequestRow {
         if (scope !in setOf("history", "chat", "account")) throw ApiException.field(ErrorCode.VALIDATION_FAILED, "scope", "invalid_value")
         auth.stepUp(userId, password, ctx)
@@ -175,7 +186,6 @@ fun providerName(key: String) = when (key) {
  */
 class DataRequestProcessor(
     private val repo: MeRepository,
-    private val mailer: Mailer,
     private val activity: ActivityLog,
     private val audit: Audit,
     private val clock: Clock,
@@ -241,7 +251,7 @@ class DataRequestProcessor(
         val doc = buildJsonObject {
             put("exported_at", clock.instant().toString())
             put("profile", buildJsonObject {
-                put("user_id", p.userId); put("email", p.email); put("email_verified", p.emailVerified)
+                put("user_id", p.userId); put("full_name", p.fullName); put("email", p.email)
                 put("privacy_mode", p.privacyMode); put("created_at", p.createdAt.toString())
             })
             put("consents", JsonArray(repo.consents(r.userId).map { JsonObject(mapOf("key" to JsonPrimitive(it.key), "granted" to JsonPrimitive(it.granted), "version" to JsonPrimitive(it.version), "updated_at" to JsonPrimitive(it.updatedAt.toString()))) }))
@@ -249,15 +259,15 @@ class DataRequestProcessor(
             put("activity", JsonArray(repo.activity(r.userId, 10_000, null).map { JsonObject(mapOf("at" to JsonPrimitive(it.at.toString()), "type" to JsonPrimitive(it.type), "summary" to JsonPrimitive(it.summary))) }))
             exporters.forEach { (key, exporter) -> put(key, exporter(r.userId)) }
         }
-        mailer.send(p.email, MailTemplate.DATA_EXPORT, mapOf("request_id" to r.requestId, "export_json" to doc.toString()))
-        repo.finishRequest(r.requestId, "completed", clock.instant())
-        activity.record(r.userId, ActivityType.DATA_EXPORTED, "A copy of your data was emailed to you.", clock.instant())
+        // CR-008: no email. The person downloads it in the app for 7 days.
+        val now = clock.instant()
+        repo.storeExport(r.requestId, r.userId, now, now.plus(Limits3.EXPORT_DOWNLOAD), doc.toString())
+        repo.finishRequest(r.requestId, "completed", now)
+        activity.record(r.userId, ActivityType.DATA_EXPORTED, "Your data is ready to save.", now)
     }
 
     private fun eraseAccount(r: DataRequestRow) {
-        val email = repo.profile(r.userId)?.email
         erasers.values.flatten().forEach { it(r.userId) }
         repo.eraseAccount(r.userId) // the request row goes with the account
-        email?.let { mailer.send(it, MailTemplate.ACCOUNT_DELETED, mapOf("user_id" to r.userId)) }
     }
 }

@@ -9,6 +9,7 @@ import com.smartcart.model.ChatSession
 import com.smartcart.model.ComparisonQuote
 import com.smartcart.model.Consent
 import com.smartcart.model.DashboardSummary
+import com.smartcart.model.DataExport
 import com.smartcart.model.DataRequestAccepted
 import com.smartcart.model.DeleteScope
 import com.smartcart.model.DeviceSession
@@ -24,8 +25,8 @@ import com.smartcart.model.ProviderKey
 import com.smartcart.model.QuoteConfirmation
 import com.smartcart.model.QuoteRequest
 import com.smartcart.model.RecommendationList
-import com.smartcart.model.RecoveryAccepted
-import com.smartcart.model.ResetPasswordResponse
+import com.smartcart.model.RecoveredAccount
+import com.smartcart.model.SignOutReason
 import com.smartcart.model.StopReason
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
@@ -41,20 +42,24 @@ data class StoredSession(val userId: String, val refreshToken: String, val remem
 
 interface AuthRepository {
     val state: StateFlow<AccountState>
-    suspend fun register(userId: String, email: String, password: String): ApiResult<Unit>
+    /** CR-008: set when this device was signed out without the person asking; cleared once shown. */
+    val signOutReason: StateFlow<SignOutReason?>
+    fun clearSignOutReason()
+    suspend fun register(userId: String, fullName: String, email: String, password: String): ApiResult<Unit>
     suspend fun login(userId: String, password: String, remember: Boolean): ApiResult<Unit>
     /** Remembered-device continuation using the stored refresh token. */
     suspend fun resume(): ApiResult<Unit>
-    suspend fun forgotPassword(userId: String, email: String): ApiResult<RecoveryAccepted>
-    suspend fun forgotUserId(email: String): ApiResult<RecoveryAccepted>
-    suspend fun resetPassword(challengeId: String, code: String, newPassword: String): ApiResult<ResetPasswordResponse>
+    /**
+     * CR-008: the accounts whose sign-up name and email match, each with a single-use recovery token valid for
+     * 10 minutes. No match is `invalid_credentials`, whatever the reason. No email is sent.
+     */
+    suspend fun recover(fullName: String, email: String): ApiResult<List<RecoveredAccount>>
+    /** CR-008: sets the new password, signs in on this device and signs every other device out. */
+    suspend fun setPasswordWithRecovery(recoveryToken: String, newPassword: String): ApiResult<Unit>
     suspend fun logout()
     suspend fun sessions(): ApiResult<List<DeviceSession>>
     suspend fun revokeSession(sessionId: String): ApiResult<Unit>
     suspend fun revokeAllOthers(): ApiResult<Int>
-    /** CR-003: confirm the account email with the emailed code. */
-    suspend fun verifyEmail(code: String): ApiResult<Unit>
-    suspend fun resendEmailVerification(): ApiResult<RecoveryAccepted>
 }
 
 interface DashboardRepository {
@@ -131,7 +136,12 @@ interface AccountRepository {
     suspend fun consents(): ApiResult<List<Consent>>
     suspend fun setConsent(key: String, granted: Boolean): ApiResult<Consent>
     suspend fun activity(): ApiResult<ActivityPage>
+    /** Queues an export of everything held about the person (step-up with the password). */
     suspend fun export(password: String): ApiResult<DataRequestAccepted>
+    /** CR-008: the export's status and, once ready, the data itself; it can be downloaded for 7 days. */
+    suspend fun exportStatus(requestId: String): ApiResult<DataExport>
+    /** The export asked for in this run of the app, if any, so the privacy screen can offer to save it. */
+    val pendingExport: StateFlow<String?>
     suspend fun delete(scope: DeleteScope, password: String): ApiResult<DataRequestAccepted>
     suspend fun setPrivacyMode(mode: PrivacyMode): ApiResult<Profile>
     /** CR-003: accept the terms or privacy notice (`key` = "terms" | "privacy") in the given version. */

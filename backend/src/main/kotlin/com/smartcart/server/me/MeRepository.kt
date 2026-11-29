@@ -14,7 +14,7 @@ import java.util.Base64
 import javax.sql.DataSource
 
 data class ProfileRow(
-    val userId: String, val email: String, val emailVerified: Boolean, val privacyMode: String, val createdAt: Instant,
+    val userId: String, val email: String, val fullName: String, val privacyMode: String, val createdAt: Instant,
     val termsVersion: String = "", val privacyVersion: String = "",
 )
 
@@ -37,9 +37,9 @@ class MeRepository(private val db: DataSource) {
     fun newId(prefix: String) = prefix + "_" + b64.encodeToString(ByteArray(12).also(random::nextBytes))
 
     fun profile(userId: String): ProfileRow? = db.connection.use { c ->
-        c.prepareStatement("select user_id, email, email_verified, privacy_mode, created_at, terms_version, privacy_version from users where user_id = ?").use { st ->
+        c.prepareStatement("select user_id, email, full_name, privacy_mode, created_at, terms_version, privacy_version from users where user_id = ?").use { st ->
             st.setString(1, userId)
-            st.executeQuery().use { rs -> if (rs.next()) ProfileRow(rs.getString(1), rs.getString(2), rs.getBoolean(3), rs.getString(4), rs.getTimestamp(5).toInstant(), rs.getString(6), rs.getString(7)) else null }
+            st.executeQuery().use { rs -> if (rs.next()) ProfileRow(rs.getString(1), rs.getString(2), rs.getString(3), rs.getString(4), rs.getTimestamp(5).toInstant(), rs.getString(6), rs.getString(7)) else null }
         }
     }
 
@@ -132,6 +132,37 @@ class MeRepository(private val db: DataSource) {
             st.setInt(1, max)
             st.executeQuery().use { rs -> buildList { while (rs.next()) add(DataRequestRow(rs.getString(1), rs.getString(2), rs.getString(3), rs.getString(4), rs.getString(5), rs.getTimestamp(6).toInstant())) } }
         }
+    }
+
+    // ------------------------------------------------------------------ CR-008: exports downloaded in the app
+
+    /** A prepared export, kept until [expiresAt] (7 days). */
+    fun storeExport(requestId: String, userId: String, readyAt: Instant, expiresAt: Instant, body: String) = db.connection.use { c ->
+        c.prepareStatement("insert into data_exports(request_id, user_id, ready_at, expires_at, body) values (?,?,?,?,?::json)").use { st ->
+            st.setString(1, requestId); st.setString(2, userId); st.setTimestamp(3, Timestamp.from(readyAt)); st.setTimestamp(4, Timestamp.from(expiresAt)); st.setString(5, body)
+            st.executeUpdate()
+        }
+    }
+
+    data class ExportRow(val requestId: String, val status: String, val readyAt: Instant?, val expiresAt: Instant?, val body: String?)
+
+    /** One of [userId]'s export requests with its file, if ready; null when there is no such request. */
+    fun export(userId: String, requestId: String): ExportRow? = db.connection.use { c ->
+        c.prepareStatement(
+            """select r.request_id, r.status, e.ready_at, e.expires_at, e.body::text
+               from data_requests r left join data_exports e on e.request_id = r.request_id and e.user_id = r.user_id
+               where r.request_id = ? and r.user_id = ? and r.kind = 'export'""",
+        ).use { st ->
+            st.setString(1, requestId); st.setString(2, userId)
+            st.executeQuery().use { rs ->
+                if (!rs.next()) null else ExportRow(rs.getString(1), rs.getString(2), rs.getTimestamp(3)?.toInstant(), rs.getTimestamp(4)?.toInstant(), rs.getString(5))
+            }
+        }
+    }
+
+    /** Removes exports past their 7 days. */
+    fun purgeExpiredExports(now: Instant): Int = db.connection.use { c ->
+        c.prepareStatement("delete from data_exports where expires_at < ?").use { st -> st.setTimestamp(1, Timestamp.from(now)); st.executeUpdate() }
     }
 
     fun finishRequest(requestId: String, status: String, now: Instant) = db.connection.use { c ->

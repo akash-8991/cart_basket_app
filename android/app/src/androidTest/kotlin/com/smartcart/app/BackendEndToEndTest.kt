@@ -107,24 +107,23 @@ class BackendEndToEndTest {
         compose.clickable(s(R.string.approve_start)).performClick()
     }
 
-    /** Register → verify-email banner → grocery chat with AI consent → clarification → cart → compare (with an address). */
+    /** Register (with the full name, CR-008) → grocery chat with AI consent → clarification → cart → compare (with an address). */
     private fun registerChatAndCompare(c: AppContainer) {
         // Registration goes to the backend.
         compose.waitForText(s(R.string.welcome_create))
         compose.clickable(s(R.string.welcome_create)).performClick()
         compose.waitForText(s(R.string.register_intro))
         compose.onNode(hasSetTextAction() and hasText(s(R.string.auth_user_id))).performTextInput(userId)
+        compose.onNode(hasSetTextAction() and hasText(s(R.string.register_full_name))).performTextInput("Device Tester")
         compose.onNode(hasSetTextAction() and hasText(s(R.string.auth_email))).performTextInput("$userId@example.com")
         compose.onNode(hasSetTextAction() and hasText(s(R.string.auth_password))).performTextInput("correct horse battery")
         compose.onNode(hasSetTextAction() and hasText(s(R.string.register_confirm_password))).performTextInput("correct horse battery")
         compose.onNode(hasText(s(R.string.register_terms))).performScrollTo().performClick()
         compose.clickable(s(R.string.register_submit)).performScrollTo().performClick()
         compose.waitForText(s(R.string.home_what_do_you_need), timeoutMs = 30_000)
-        assertEquals(AccountState.SignedIn(userId, emailVerificationRequired = true), c.auth.state.value)
+        assertEquals(AccountState.SignedIn(userId), c.auth.state.value)
         Device.screenshot("backend-e2e-01-home")
 
-        // New accounts must verify their email (CR-003 §2).
-        compose.waitForText(s(R.string.home_verify_title))
         // Automation consent has its own just-in-time screen elsewhere in the journey; set it here so this
         // test follows the same path every time. AI consent is given through the chat question below.
         runBlocking { assertTrue(c.providers.setAutomationConsent(ProviderKey.BLINKIT, true) is ApiResult.Success) }

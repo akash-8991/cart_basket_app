@@ -18,8 +18,6 @@ import java.time.Duration
 import java.time.Instant
 import java.time.ZoneId
 import java.time.ZoneOffset
-import com.smartcart.server.mail.MailTemplate
-import com.smartcart.server.mail.Mailer
 import com.smartcart.server.security.InMemoryIdempotencyStore
 import com.smartcart.server.security.InMemoryRateLimiter
 import javax.sql.DataSource
@@ -64,19 +62,11 @@ class MutableClock(var now: Instant = Instant.parse("2026-11-26T05:00:00Z")) : C
     fun advance(d: Duration) { now = now.plus(d) }
 }
 
-/** Captures mail instead of sending it. */
-class RecordingMailer : Mailer {
-    data class Sent(val to: String, val template: MailTemplate, val params: Map<String, String>)
-    val sent = java.util.concurrent.CopyOnWriteArrayList<Sent>()
-    override fun send(to: String, template: MailTemplate, params: Map<String, String>) { sent += Sent(to, template, params) }
-}
-
 fun testServices(
     clock: MutableClock = MutableClock(),
-    mailer: Mailer = RecordingMailer(),
     intentModel: com.smartcart.server.chat.IntentModel = com.smartcart.server.chat.RuleBasedIntentModel(),
     db: DataSource = TestDb.fresh(),
-) = Services(testConfig(), db, clock = clock, limiter = InMemoryRateLimiter(clock), idempotency = InMemoryIdempotencyStore(clock), mailer = mailer, intentModel = intentModel)
+) = Services(testConfig(), db, clock = clock, limiter = InMemoryRateLimiter(clock), idempotency = InMemoryIdempotencyStore(clock), intentModel = intentModel)
 
 /** Runs [block] against the real application module wired to a fresh database. */
 fun withApp(services: Services = testServices(), block: suspend ApplicationTestBuilder.(Services) -> Unit) =

@@ -85,7 +85,7 @@ class ScreenshotTour {
         }
 
         screen = { WelcomeScreen({}, {}, {}) }; wait("Create account"); snap("01-welcome")
-        screen = { LoginScreen({}, {}, {}, {}) }; wait("Keep me signed in"); snap("02-login")
+        screen = { LoginScreen({}, {}, {}) }; wait("Keep me signed in"); snap("02-login")
         screen = { HomeScreen({}, {}, {}, {}, {}, {}, {}) }; wait("Total orders"); snap("03-home")
         dark = true; snap("03b-home-dark"); dark = false
 

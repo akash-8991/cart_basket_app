@@ -1,6 +1,6 @@
 {
   "request_id": "exp_01",
   "status": "queued",
-  "message": "Your export will be emailed to your registered address.",
+  "message": "Your data is being prepared. Save it from this screen when it is ready.",
   "sla_days": 7
 }

@@ -153,6 +153,7 @@
     <string name="problem_too_long">Use at most %1$d characters</string>
     <string name="problem_user_id_chars">Use lowercase letters, numbers, dot, dash or underscore</string>
     <string name="problem_email">Enter a valid email address</string>
+    <string name="problem_full_name_required">Enter your full name</string>
     <string name="problem_password_short">Use at least %1$d characters</string>
     <string name="problem_contains_user_id">Don\'t include your user ID</string>
     <string name="problem_repetitive">Use a less repetitive password</string>

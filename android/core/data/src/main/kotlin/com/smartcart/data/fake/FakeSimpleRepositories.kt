@@ -15,6 +15,7 @@ import com.smartcart.model.Category
 import com.smartcart.model.Consent
 import com.smartcart.model.ConsentList
 import com.smartcart.model.DashboardSummary
+import com.smartcart.model.DataExport
 import com.smartcart.model.DataRequestAccepted
 import com.smartcart.model.DeleteScope
 import com.smartcart.model.MonthlyMetrics
@@ -127,8 +128,18 @@ class FakeAccountRepository(fixtures: Fixtures, mock: MockControl) : FakeBase(fi
         }
     }
 
+    private val _pendingExport = MutableStateFlow<String?>(null)
+    override val pendingExport: StateFlow<String?> = _pendingExport
+
     override suspend fun export(password: String): ApiResult<DataRequestAccepted> = call {
-        ApiResult.Success(fixtures.load("me/export.accepted.json"))
+        val accepted = fixtures.load<DataRequestAccepted>("me/export.accepted.json")
+        _pendingExport.value = accepted.requestId
+        ApiResult.Success(accepted)
+    }
+
+    override suspend fun exportStatus(requestId: String): ApiResult<DataExport> = call(0.3) {
+        val file = if (cfg.export == com.smartcart.data.mock.ExportScenario.READY) "me/export.ready.json" else "me/export.queued.json"
+        ApiResult.Success(fixtures.load<DataExport>(file).copy(requestId = requestId))
     }
 
     override suspend fun delete(scope: DeleteScope, password: String): ApiResult<DataRequestAccepted> = call {

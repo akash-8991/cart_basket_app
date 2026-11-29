@@ -113,7 +113,7 @@ class ApiClientTest {
 
     @Test fun serverErrorsKeepTheirCodeAndNetworkFailuresBecomeServiceUnavailable() = runBlocking {
         backend.handler = { 409 to """{"error":{"code":"user_id_unavailable","message":"taken","correlation_id":"c","retry_after_seconds":null,"field_errors":[{"field":"user_id","code":"user_id_unavailable"}]}}""" }
-        val taken = auth.register("priya.k", "p@example.com", "correct horse battery") as ApiResult.Failure
+        val taken = auth.register("priya.k", "Priya Kumar", "p@example.com", "correct horse battery") as ApiResult.Failure
         assertEquals(ErrorCode.USER_ID_UNAVAILABLE, taken.error.code)
         assertEquals("user_id", taken.error.fieldErrors.single().field)
 

@@ -82,14 +82,21 @@ import com.smartcart.designsystem.Spacing
 import com.smartcart.designsystem.Tone
 import com.smartcart.model.ActivityPage
 import com.smartcart.model.ApiError
+import com.smartcart.model.DataExport
 import com.smartcart.model.DeleteScope
+import com.smartcart.model.ExportStatus
 import com.smartcart.model.DeviceSession
 import com.smartcart.model.PrivacyMode
 import com.smartcart.model.Profile
 import com.smartcart.model.ProviderStatus
 import com.smartcart.model.StopReason
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.JsonObject
 
 @Composable
 private fun NavRow(icon: ImageVector, title: String, subtitle: String? = null, onClick: () -> Unit) {
@@ -222,6 +229,46 @@ class PrivacyViewModel(private val c: AppContainer) : ViewModel() {
     }
 
     fun export(password: String) = request("export") { c.account.export(password) }
+
+    /** CR-008: the export asked for in this run, polled until it's ready to save (or failed or expired). */
+    val export = MutableStateFlow<DataExport?>(null)
+    /** Whether the last save to the phone worked; null until the person saves. */
+    val saved = MutableStateFlow<Boolean?>(null)
+
+    init {
+        viewModelScope.launch {
+            c.account.pendingExport.collectLatest { id ->
+                export.value = null
+                saved.value = null
+                while (id != null) {
+                    val r = c.account.exportStatus(id)
+                    if (r is ApiResult.Success) {
+                        export.value = r.value
+                        if (r.value.status !in setOf(ExportStatus.QUEUED, ExportStatus.IN_PROGRESS)) break
+                    }
+                    delay(EXPORT_POLL_MS)
+                }
+            }
+        }
+    }
+
+    /** Writes the export, as JSON, where the person chose in the system's save dialog. No storage permission is needed. */
+    fun save(resolver: android.content.ContentResolver, uri: android.net.Uri) {
+        val data = export.value?.export ?: return
+        viewModelScope.launch {
+            saved.value = runCatching {
+                withContext(Dispatchers.IO) {
+                    resolver.openOutputStream(uri, "wt")!!.use { it.write(PrettyJson.encodeToString(JsonObject.serializer(), data).toByteArray()) }
+                }
+            }.isSuccess
+            if (saved.value == true) c.analytics.track(AnalyticsEventName.PRIVACY_ACTION, mapOf("privacy_action" to "export_saved"))
+        }
+    }
+
+    private companion object {
+        const val EXPORT_POLL_MS = 3_000L
+        val PrettyJson = kotlinx.serialization.json.Json { prettyPrint = true }
+    }
     fun delete(scope: DeleteScope, password: String) = request("delete_${scope.key}") { c.account.delete(scope, password) }
 
     private fun request(action: String, block: suspend () -> ApiResult<com.smartcart.model.DataRequestAccepted>) {
@@ -257,6 +304,12 @@ fun PrivacyScreen(onBack: () -> Unit, onOrders: () -> Unit) {
     val error by vm.error.collectAsStateWithLifecycle()
     val busy by vm.busy.collectAsStateWithLifecycle()
     val aiHelp by vm.aiHelp.collectAsStateWithLifecycle()
+    val export by vm.export.collectAsStateWithLifecycle()
+    val saved by vm.saved.collectAsStateWithLifecycle()
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val saveDialog = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.CreateDocument("application/json"),
+    ) { uri -> if (uri != null) vm.save(context.contentResolver, uri) }
     var stepUp by remember { mutableStateOf<StepUpAction?>(null) }
     var cacheCleared by remember { mutableStateOf(false) }
 
@@ -264,7 +317,8 @@ fun PrivacyScreen(onBack: () -> Unit, onOrders: () -> Unit) {
         LoadContent(profile, onRetry = vm::load) {
             val p = (profile as Load.Ready).value
             LazyColumn(contentPadding = PaddingValues(start = Spacing.lg, end = Spacing.lg, top = padding.calculateTopPadding(), bottom = Spacing.xxl), verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
-                result?.let { (isExport, sla) ->
+                export?.let { x -> item { ExportCard(x, saved, onSave = { saveDialog.launch("smartcart-data-${java.time.LocalDate.now()}.json") }) } }
+                result?.takeIf { !(it.first && export != null) }?.let { (isExport, sla) ->
                     item {
                         val msg = stringResource(if (isExport) R.string.privacy_export_queued else R.string.privacy_delete_queued)
                         Banner(sla?.let { pluralStringResource(R.plurals.privacy_sla, it, msg, it) } ?: msg, tone = Tone.SUCCESS, title = stringResource(R.string.privacy_request_received))
@@ -274,7 +328,8 @@ fun PrivacyScreen(onBack: () -> Unit, onOrders: () -> Unit) {
                 item {
                     AppCard {
                         KeyValueRow(stringResource(R.string.privacy_user_id), p.userId)
-                        KeyValueRow(stringResource(R.string.privacy_email), stringResource(if (p.emailVerified) R.string.privacy_email_verified else R.string.privacy_email_unverified, p.emailMasked))
+                        if (p.fullName.isNotBlank()) KeyValueRow(stringResource(R.string.privacy_full_name), p.fullName)
+                        KeyValueRow(stringResource(R.string.privacy_email), p.emailMasked)
                         KeyValueRow(stringResource(R.string.privacy_member_since), Format.date(p.createdAt))
                     }
                 }
@@ -336,6 +391,28 @@ fun PrivacyScreen(onBack: () -> Unit, onOrders: () -> Unit) {
             },
             dismissButton = { TextButton(onClick = { stepUp = null }) { Text(stringResource(R.string.common_cancel)) } },
         )
+    }
+}
+
+/** CR-008: the export's progress, and once ready the button that saves it to the phone. */
+@Composable
+private fun ExportCard(x: DataExport, saved: Boolean?, onSave: () -> Unit) {
+    when (x.status) {
+        ExportStatus.QUEUED, ExportStatus.IN_PROGRESS -> Banner(stringResource(R.string.privacy_export_preparing), tone = Tone.INFO, title = stringResource(R.string.privacy_request_received))
+        ExportStatus.READY -> AppCard {
+            Column(verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+                Text(stringResource(R.string.privacy_export_ready_title), style = MaterialTheme.typography.titleMedium)
+                Text(stringResource(R.string.privacy_export_ready_body, x.expiresAt?.let(Format::date).orEmpty()), style = MaterialTheme.typography.bodyMedium)
+                when (saved) {
+                    true -> Banner(stringResource(R.string.privacy_export_saved), tone = Tone.SUCCESS)
+                    false -> Banner(stringResource(R.string.privacy_export_save_failed), tone = Tone.DANGER)
+                    null -> Unit
+                }
+                PrimaryButton(stringResource(R.string.privacy_export_save), onSave)
+            }
+        }
+        ExportStatus.EXPIRED -> Banner(stringResource(R.string.privacy_export_expired), tone = Tone.WARNING)
+        ExportStatus.FAILED -> Banner(stringResource(R.string.privacy_export_failed), tone = Tone.DANGER)
     }
 }
 

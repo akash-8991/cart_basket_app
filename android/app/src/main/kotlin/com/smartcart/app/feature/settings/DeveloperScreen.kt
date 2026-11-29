@@ -30,7 +30,7 @@ import com.smartcart.data.mock.LoginScenario
 import com.smartcart.data.mock.MockConfig
 import com.smartcart.data.mock.RecoveryScenario
 import com.smartcart.data.mock.RegisterScenario
-import com.smartcart.data.mock.ResetScenario
+import com.smartcart.data.mock.ExportScenario
 import com.smartcart.data.mock.SessionRestoreScenario
 import com.smartcart.data.mock.TaskScenario
 import com.smartcart.designsystem.Banner
@@ -73,7 +73,7 @@ fun DeveloperScreen(onBack: () -> Unit) {
             item { Choice("Register", RegisterScenario.entries.toTypedArray(), cfg.register) { m, v -> m.copy(register = v) } }
             item { Choice("Remembered session", SessionRestoreScenario.entries.toTypedArray(), cfg.sessionRestore) { m, v -> m.copy(sessionRestore = v) } }
             item { Choice("Recovery", RecoveryScenario.entries.toTypedArray(), cfg.recovery) { m, v -> m.copy(recovery = v) } }
-            item { Choice("Reset password", ResetScenario.entries.toTypedArray(), cfg.resetPassword) { m, v -> m.copy(resetPassword = v) } }
+            item { Choice("Data export", ExportScenario.entries.toTypedArray(), cfg.export) { m, v -> m.copy(export = v) } }
             item { Choice("Dashboard", DashboardScenario.entries.toTypedArray(), cfg.dashboard) { m, v -> m.copy(dashboard = v) } }
             item { Choice("Chat", ChatScenario.entries.toTypedArray(), cfg.chat) { m, v -> m.copy(chat = v) } }
             item { Choice("Comparison", ComparisonScenario.entries.toTypedArray(), cfg.comparison) { m, v -> m.copy(comparison = v) } }

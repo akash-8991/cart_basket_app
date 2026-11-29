@@ -28,11 +28,12 @@ class RegisterLoginTest {
         val r = client.postJson("/v1/auth/register", registerBody(), key).assertContract("POST", "/v1/auth/register")
         assertEquals(201, r.status.value)
         val body = r.bodyAsText()
-        assertTrue("\"email_verification_required\":true" in body)
+        assertTrue("email_verification" !in body, "CR-008: nothing to verify; no email is ever sent")
         // Password stored only as Argon2id; never in plain text anywhere.
         s.db.connection.use { c ->
-            val rs = c.createStatement().executeQuery("select password_hash from users where user_id = 'priya.k'")
+            val rs = c.createStatement().executeQuery("select password_hash, full_name from users where user_id = 'priya.k'")
             rs.next(); assertTrue(rs.getString(1).startsWith("\$argon2id\$v=19\$m=19456,t=2,p=1\$"))
+            assertEquals("Priya Kumar", rs.getString(2), "the name is kept for recovery (CR-008)")
         }
     }
 

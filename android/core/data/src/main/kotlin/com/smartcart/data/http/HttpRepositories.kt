@@ -27,9 +27,13 @@ import com.smartcart.model.Profile
 import com.smartcart.model.Provider
 import com.smartcart.model.ProviderKey
 import com.smartcart.model.ProviderList
-import com.smartcart.model.RecoveryAccepted
+import com.smartcart.model.DataExport
+import com.smartcart.model.RecoverAccountRequest
+import com.smartcart.model.RecoveredAccount
+import com.smartcart.model.RecoveryPasswordRequest
+import com.smartcart.model.RecoveryResult
 import com.smartcart.model.RegisterRequest
-import com.smartcart.model.ResetPasswordResponse
+import com.smartcart.model.SignOutReason
 import com.smartcart.model.RevokeAllResponse
 import com.smartcart.model.SessionList
 import com.smartcart.model.TokenPair
@@ -41,13 +45,9 @@ import java.util.Locale
 
 // Request bodies the shared model doesn't define (snake_case via ApiJson).
 @Serializable private data class RefreshRequest(val refreshToken: String, val deviceId: String)
-@Serializable private data class ForgotPasswordRequest(val userId: String, val email: String)
-@Serializable private data class ForgotUserIdRequest(val email: String)
-@Serializable private data class ResetPasswordRequest(val challengeId: String, val code: String, val newPassword: String)
 @Serializable private data class SetConsentRequest(val granted: Boolean, val version: String)
 @Serializable private data class StepUp(val password: String)
 @Serializable private data class SetPrivacyModeRequest(val privacyMode: PrivacyMode)
-@Serializable private data class VerifyEmailRequest(val code: String)
 @Serializable private data class DeleteDataRequest(val scope: String, val password: String)
 @Serializable private data class CreateChatSessionRequest(val category: Category)
 @Serializable private data class ClarificationAnswer(val clarificationId: String, val optionId: String)
@@ -73,6 +73,10 @@ class HttpAuthRepository(
     )
     override val state: StateFlow<AccountState> = _state
 
+    private val _reason = MutableStateFlow<SignOutReason?>(null)
+    override val signOutReason: StateFlow<SignOutReason?> = _reason
+    override fun clearSignOutReason() { _reason.value = null }
+
     @Volatile override var accessToken: String? = null
         private set
 
@@ -81,7 +85,7 @@ class HttpAuthRepository(
     private fun signedIn(s: AuthSession, remember: Boolean) {
         accessToken = s.tokens.accessToken
         store.save(s.userId, s.tokens.refreshToken, remember)
-        _state.value = AccountState.SignedIn(s.userId, s.emailVerificationRequired)
+        _state.value = AccountState.SignedIn(s.userId)
     }
 
     private fun signedOut() {
@@ -90,9 +94,9 @@ class HttpAuthRepository(
         _state.value = AccountState.SignedOut
     }
 
-    override suspend fun register(userId: String, email: String, password: String): ApiResult<Unit> =
+    override suspend fun register(userId: String, fullName: String, email: String, password: String): ApiResult<Unit> =
         api.call("POST", "/v1/auth/register", AuthSession.serializer(),
-            encode(RegisterRequest.serializer(), RegisterRequest(userId, email, password, PolicyVersions.TERMS, PolicyVersions.PRIVACY, device())),
+            encode(RegisterRequest.serializer(), RegisterRequest(userId, fullName.trim(), email.trim(), password, PolicyVersions.TERMS, PolicyVersions.PRIVACY, device())),
             authenticated = false, idempotent = true,
         ).map { signedIn(it, remember = true) }
 
@@ -124,19 +128,25 @@ class HttpAuthRepository(
                 accessToken = r.value.accessToken
                 store.save(stored.userId, r.value.refreshToken, stored.remembered) // rotated: the old one is now spent
             }
-            is ApiResult.Failure -> if (r.error.code == com.smartcart.model.ErrorCode.SESSION_EXPIRED) signedOut()
+            is ApiResult.Failure -> if (r.error.code == com.smartcart.model.ErrorCode.SESSION_EXPIRED) {
+                // CR-008: the contract has no separate code, so the server's message says why (AuthService.PASSWORD_CHANGED_ELSEWHERE).
+                if (r.error.message.contains(CHANGED_ELSEWHERE, ignoreCase = true)) _reason.value = SignOutReason.PASSWORD_CHANGED_ELSEWHERE
+                signedOut()
+            }
         }
         return r
     }
 
-    override suspend fun forgotPassword(userId: String, email: String): ApiResult<RecoveryAccepted> =
-        api.call("POST", "/v1/auth/forgot-password", RecoveryAccepted.serializer(), encode(ForgotPasswordRequest.serializer(), ForgotPasswordRequest(userId, email)), authenticated = false)
+    override suspend fun recover(fullName: String, email: String): ApiResult<List<RecoveredAccount>> =
+        api.call("POST", "/v1/auth/recover", RecoveryResult.serializer(),
+            encode(RecoverAccountRequest.serializer(), RecoverAccountRequest(fullName.trim(), email.trim(), device())), authenticated = false,
+        ).map { it.accounts }
 
-    override suspend fun forgotUserId(email: String): ApiResult<RecoveryAccepted> =
-        api.call("POST", "/v1/auth/forgot-user-id", RecoveryAccepted.serializer(), encode(ForgotUserIdRequest.serializer(), ForgotUserIdRequest(email)), authenticated = false)
-
-    override suspend fun resetPassword(challengeId: String, code: String, newPassword: String): ApiResult<ResetPasswordResponse> =
-        api.call("POST", "/v1/auth/reset-password", ResetPasswordResponse.serializer(), encode(ResetPasswordRequest.serializer(), ResetPasswordRequest(challengeId, code, newPassword)), authenticated = false)
+    override suspend fun setPasswordWithRecovery(recoveryToken: String, newPassword: String): ApiResult<Unit> =
+        api.call("POST", "/v1/auth/recover/password", AuthSession.serializer(),
+            encode(RecoveryPasswordRequest.serializer(), RecoveryPasswordRequest(recoveryToken, newPassword, device(), rememberDevice = true)),
+            authenticated = false, idempotent = true,
+        ).map { _reason.value = null; signedIn(it, remember = true) }
 
     /** Ends the session on the server when reachable; always ends it on the device. */
     override suspend fun logout() {
@@ -150,16 +160,10 @@ class HttpAuthRepository(
 
     override suspend fun revokeAllOthers(): ApiResult<Int> = api.call("POST", "/v1/auth/sessions/revoke-all", RevokeAllResponse.serializer()).map { it.revokedCount }
 
-    override suspend fun verifyEmail(code: String): ApiResult<Unit> =
-        api.call("POST", "/v1/auth/verify-email", Profile.serializer(), encode(VerifyEmailRequest.serializer(), VerifyEmailRequest(code))).map { p ->
-            (_state.value as? AccountState.SignedIn)?.let { _state.value = it.copy(emailVerificationRequired = !p.emailVerified) }
-        }
-
-    override suspend fun resendEmailVerification(): ApiResult<RecoveryAccepted> =
-        api.call("POST", "/v1/auth/verify-email/resend", RecoveryAccepted.serializer())
-
     /** Signs out locally after the server has signed out every device (account deletion). */
     internal fun forget() = signedOut()
+
+    private companion object { const val CHANGED_ELSEWHERE = "changed on another device" }
 }
 
 /** [consentVersion] is the server's current consent-text version (GET /v1/config), so grants count after texts change. */
@@ -180,8 +184,15 @@ class HttpAccountRepository(
 
     override suspend fun activity(): ApiResult<ActivityPage> = api.call("GET", "/v1/me/activity", ActivityPage.serializer())
 
+    private val _pendingExport = MutableStateFlow<String?>(null)
+    override val pendingExport: StateFlow<String?> = _pendingExport
+
     override suspend fun export(password: String): ApiResult<DataRequestAccepted> =
         api.call("POST", "/v1/me/data/export", DataRequestAccepted.serializer(), encode(StepUp.serializer(), StepUp(password)), idempotent = true)
+            .also { if (it is ApiResult.Success) _pendingExport.value = it.value.requestId }
+
+    override suspend fun exportStatus(requestId: String): ApiResult<DataExport> =
+        api.call("GET", "/v1/me/data/export/$requestId", DataExport.serializer())
 
     override suspend fun delete(scope: DeleteScope, password: String): ApiResult<DataRequestAccepted> {
         val r = api.call("POST", "/v1/me/data/delete", DataRequestAccepted.serializer(),

@@ -79,14 +79,11 @@ fun Application.installAuthentication(s: Services) {
     }
 }
 
-private const val RECOVERY_MESSAGE_PASSWORD = "If the details match an account, we have sent instructions to the registered email."
-private const val RECOVERY_MESSAGE_USER_ID = "If the email is registered, we have sent your user ID to it."
 
 private fun IssuedSession.toWire(s: Services) = AuthSession(
     userId = userId,
     sessionId = sessionId,
     tokens = TokenPair(accessToken, refreshToken, s.tokens.accessTtl.seconds.toInt()),
-    emailVerificationRequired = emailVerificationRequired,
     sessionExpiresAt = expiresAt.truncatedTo(ChronoUnit.SECONDS).toString(),
 )
 
@@ -96,7 +93,7 @@ fun Route.authRoutes(s: Services) = route("/v1/auth") {
         if (key == null || key.length !in 16..64) throw ApiException.field(ErrorCode.VALIDATION_FAILED, "Idempotency-Key", "required")
         val req = call.receive<RegisterRequest>()
         Validator.validate {
-            userId(req.userId); email(req.email); password(req.password)
+            userId(req.userId); fullName(req.fullName); email(req.email); password(req.password)
             nonBlank(req.acceptedTermsVersion, "accepted_terms_version"); nonBlank(req.acceptedPrivacyVersion, "accepted_privacy_version")
             device(req.device)
         }
@@ -110,7 +107,7 @@ fun Route.authRoutes(s: Services) = route("/v1/auth") {
                 if (claim.response.requestHash == fingerprint) io { s.auth.sessionForReplayedRegistration(claim.response.body, req.device.toDevice(), ctx, req.rememberDevice) }
                 else throw ApiException(ErrorCode.CONFLICT)
             Claim.Claimed -> try {
-                io { s.auth.register(req.userId, req.email, req.password, req.acceptedTermsVersion, req.acceptedPrivacyVersion, req.device.toDevice(), ctx, req.rememberDevice) }
+                io { s.auth.register(req.userId, req.fullName, req.email, req.password, req.acceptedTermsVersion, req.acceptedPrivacyVersion, req.device.toDevice(), ctx, req.rememberDevice) }
                     .also { io { s.idempotency.complete(scope, key, StoredResponse(fingerprint, 201, it.userId)) } }
             } catch (t: Throwable) {
                 io { s.idempotency.release(scope, key) }
@@ -134,25 +131,19 @@ fun Route.authRoutes(s: Services) = route("/v1/auth") {
         call.respond(TokenPair(t.accessToken, t.refreshToken, s.tokens.accessTtl.seconds.toInt()))
     }
 
-    post("/forgot-password") {
-        val req = call.receive<ForgotPasswordRequest>()
-        Validator.validate { nonBlank(req.userId, "user_id", 64); email(req.email) }
-        val id = io { s.auth.forgotPassword(req.userId, req.email, call.requestContext(s)) }
-        call.respond(HttpStatusCode.Accepted, RecoveryAccepted(RECOVERY_MESSAGE_PASSWORD, id, Limits.CHALLENGE_TTL.seconds.toInt()))
+    // CR-008: no email. The full name and email given at sign-up find the account (accepted risk A-18).
+    post("/recover") {
+        val req = call.receive<RecoverAccountRequest>()
+        Validator.validate { fullName(req.fullName); email(req.email); device(req.device) }
+        val found = io { s.auth.recover(req.fullName, req.email, req.device.toDevice(), call.requestContext(s, req.device.deviceId)) }
+        call.respond(RecoveryResult(found.map { RecoveredAccountOut(it.userId, it.token, it.expiresAt.truncatedTo(ChronoUnit.SECONDS).toString()) }))
     }
 
-    post("/forgot-user-id") {
-        val req = call.receive<ForgotUserIdRequest>()
-        Validator.validate { email(req.email) }
-        val id = io { s.auth.forgotUserId(req.email, call.requestContext(s)) }
-        call.respond(HttpStatusCode.Accepted, RecoveryAccepted(RECOVERY_MESSAGE_USER_ID, id, Limits.CHALLENGE_TTL.seconds.toInt()))
-    }
-
-    post("/reset-password") {
-        val req = call.receive<ResetPasswordRequest>()
-        Validator.validate { nonBlank(req.challengeId, "challenge_id", 128); check(req.code.length in 6..8, "code", "invalid_length"); password(req.newPassword, "new_password") }
-        io { s.auth.resetPassword(req.challengeId, req.code, req.newPassword, call.requestContext(s)) }
-        call.respond(ResetPasswordResponse(passwordReset = true, allOtherSessionsRevoked = true))
+    post("/recover/password") {
+        val req = call.receive<RecoveryPasswordRequest>()
+        Validator.validate { check(Regex("^[A-Za-z0-9_-]{43}$").matches(req.recoveryToken), "recovery_token", "invalid_format"); password(req.newPassword, "new_password"); device(req.device) }
+        val ctx = call.requestContext(s, req.device.deviceId)
+        call.respond(io { s.auth.setPasswordWithRecovery(req.recoveryToken, req.newPassword, req.device.toDevice(), req.rememberDevice, ctx) }.toWire(s))
     }
 
     authenticate(AUTH_USER) {
@@ -182,19 +173,6 @@ fun Route.authRoutes(s: Services) = route("/v1/auth") {
             val u = call.user()
             io { s.auth.revokeSession(u.userId, call.parameters["sessionId"]!!, call.requestContext(s)) }
             call.respond(HttpStatusCode.NoContent)
-        }
-
-        post("/verify-email") {
-            val u = call.user()
-            val req = call.receive<VerifyEmailRequest>()
-            Validator.validate { check(req.code.length in 6..8, "code", "invalid_length") }
-            io { s.auth.verifyEmail(u.userId, req.code, call.requestContext(s)) }
-            call.respond(io { s.me.profile(u.userId) }.wire())
-        }
-
-        post("/verify-email/resend") {
-            val id = io { s.auth.resendEmailVerification(call.user().userId, call.requestContext(s)) }
-            call.respond(HttpStatusCode.Accepted, RecoveryAccepted("If your email still needs verifying, we have sent a new code to it.", id, Limits.CHALLENGE_TTL.seconds.toInt()))
         }
 
         post("/sessions/revoke-all") {

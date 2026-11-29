@@ -97,10 +97,9 @@ function checkInvariants(file, schema, d) {
   }
 }
 
-// Recovery responses must be indistinguishable apart from message wording.
-const fp = JSON.parse(readFileSync(join(CONTRACTS, 'fixtures/auth/forgot-password.accepted.json'), 'utf8'));
-const fu = JSON.parse(readFileSync(join(CONTRACTS, 'fixtures/auth/forgot-user-id.accepted.json'), 'utf8'));
-if (Object.keys(fp).join() !== Object.keys(fu).join()) fail('recovery responses differ in shape');
+// CR-008: a failed recovery is invalid_credentials with no hint of which detail was wrong.
+const nm = JSON.parse(readFileSync(join(CONTRACTS, 'fixtures/auth/recover.no-match.json'), 'utf8'));
+if (nm.error.code !== 'invalid_credentials' || /name|email/i.test(nm.error.message.replace("that name and email", ""))) fail('recovery no-match must not say which detail was wrong');
 
 if (failures) { console.error(`\n${failures} contract check(s) failed.`); process.exit(1); }
 console.log(`✓ ${manifest.fixtures.length} fixtures valid, ${loaded.length} schemas compile, invariants hold.`);

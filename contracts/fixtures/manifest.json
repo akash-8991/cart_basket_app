@@ -2,16 +2,6 @@
   "version": 1,
   "fixtures": [
     {
-      "file": "auth/forgot-password.accepted.json",
-      "schema": "RecoveryAccepted",
-      "status": 202
-    },
-    {
-      "file": "auth/forgot-user-id.accepted.json",
-      "schema": "RecoveryAccepted",
-      "status": 202
-    },
-    {
       "file": "auth/login.account-locked.json",
       "schema": "ErrorEnvelope",
       "status": 429
@@ -27,9 +17,44 @@
       "status": 200
     },
     {
+      "file": "auth/recover-password.expired.json",
+      "schema": "ErrorEnvelope",
+      "status": 401
+    },
+    {
+      "file": "auth/recover-password.request.json",
+      "schema": "RecoveryPasswordRequest",
+      "status": 0
+    },
+    {
+      "file": "auth/recover-password.success.json",
+      "schema": "AuthSession",
+      "status": 200
+    },
+    {
+      "file": "auth/recover.no-match.json",
+      "schema": "ErrorEnvelope",
+      "status": 401
+    },
+    {
+      "file": "auth/recover.request.json",
+      "schema": "RecoverAccountRequest",
+      "status": 0
+    },
+    {
+      "file": "auth/recover.success.json",
+      "schema": "RecoveryResult",
+      "status": 200
+    },
+    {
       "file": "auth/recovery.rate-limited.json",
       "schema": "ErrorEnvelope",
       "status": 429
+    },
+    {
+      "file": "auth/refresh.password-changed.json",
+      "schema": "ErrorEnvelope",
+      "status": 401
     },
     {
       "file": "auth/refresh.session-expired.json",
@@ -55,16 +80,6 @@
       "file": "auth/register.weak-password.json",
       "schema": "ErrorEnvelope",
       "status": 400
-    },
-    {
-      "file": "auth/reset-password.expired.json",
-      "schema": "ErrorEnvelope",
-      "status": 410
-    },
-    {
-      "file": "auth/reset-password.success.json",
-      "schema": "ResetPasswordResponse",
-      "status": 200
     },
     {
       "file": "auth/revoke-all.json",
@@ -375,6 +390,16 @@
       "file": "me/export.accepted.json",
       "schema": "DataRequestAccepted",
       "status": 202
+    },
+    {
+      "file": "me/export.queued.json",
+      "schema": "DataExport",
+      "status": 200
+    },
+    {
+      "file": "me/export.ready.json",
+      "schema": "DataExport",
+      "status": 200
     },
     {
       "file": "me/profile.json",

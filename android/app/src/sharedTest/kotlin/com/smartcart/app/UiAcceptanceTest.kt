@@ -15,7 +15,6 @@ import androidx.compose.ui.test.performTextInput
 import kotlinx.coroutines.flow.first
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import com.smartcart.app.feature.auth.ForgotUserIdScreen
 import com.smartcart.app.feature.auth.LoginScreen
 import com.smartcart.app.feature.comparison.ComparisonScreen
 import com.smartcart.app.feature.home.HomeScreen
@@ -170,7 +169,7 @@ class UiAcceptanceTest {
     @Test
     fun invalidLoginShowsGenericMessage() {
         val c = container(MockConfig(latencyMs = 0, login = LoginScenario.INVALID_CREDENTIALS))
-        show(c) { LoginScreen({}, {}, {}, {}) }
+        show(c) { LoginScreen({}, {}, {}) }
         rule.onNode(hasText("User ID") and androidx.compose.ui.test.hasSetTextAction()).performTextInput("priya.k")
         rule.onNode(hasText("Password") and androidx.compose.ui.test.hasSetTextAction()).performTextInput("wrong-password-123")
         rule.onAllNodesWithText("Sign in").fetchSemanticsNodes()
@@ -178,13 +177,4 @@ class UiAcceptanceTest {
         waitForText("User ID or password is incorrect.")
     }
 
-    @Test
-    fun forgotUserIdNeverRevealsTheUserId() {
-        val c = container()
-        show(c) { ForgotUserIdScreen({}, {}) }
-        rule.onNode(hasText("Registered email") and androidx.compose.ui.test.hasSetTextAction()).performTextInput("someone@example.com")
-        rule.onNodeWithText("Email my user ID").performClick()
-        waitForText("Check your email")
-        assertEquals(0, rule.onAllNodesWithText("priya.k", substring = true).fetchSemanticsNodes().size)
-    }
 }

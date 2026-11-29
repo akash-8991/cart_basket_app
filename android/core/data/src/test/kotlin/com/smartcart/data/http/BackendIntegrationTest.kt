@@ -24,6 +24,8 @@ import java.util.UUID
  * The real HTTP repositories against a running backend (Phase 3.7). Skipped unless one is given:
  *   ./gradlew :core:data:test -PbackendUrl=http://127.0.0.1:8080
  * (tools/backend-integration.sh starts a fresh backend and does this.)
+ * Every test signs up from 127.0.0.1, and the server allows 10 sign-ups an hour per IP (D-043), refused ones
+ * included: keep to 10 sign-up calls in all, or add checks to an existing test.
  */
 class BackendIntegrationTest {
     private val url: String? = System.getProperty("backendUrl")
@@ -35,6 +37,7 @@ class BackendIntegrationTest {
     private lateinit var chat: HttpChatRepository
     private val userId = "it" + UUID.randomUUID().toString().replace("-", "").take(10)
     private val password = "correct horse battery"
+    private companion object { const val NAME = "Integration Tester" }
 
     @Before fun setUp() {
         assumeTrue("no backendUrl given; backend integration skipped", url != null)
@@ -49,8 +52,9 @@ class BackendIntegrationTest {
     private fun <T> ApiResult<T>.ok(): T = (this as? ApiResult.Success)?.value ?: error("expected success, got $this")
 
     @Test fun registerProfileConsentProvidersAndSessions() = runBlocking {
-        auth.register(userId, "$userId@example.com", password).ok()
-        assertEquals(AccountState.SignedIn(userId, emailVerificationRequired = true), auth.state.value)
+        auth.register(userId, NAME, "$userId@example.com", password).ok()
+        assertEquals(AccountState.SignedIn(userId), auth.state.value)
+        assertEquals(NAME, account.profile().ok().fullName)
         assertEquals(userId, account.profile().ok().userId)
         assertFalse(account.consents().ok().single { it.key == "ai_processing" }.granted)
         assertTrue(account.setConsent("ai_processing", true).ok().granted)
@@ -64,7 +68,7 @@ class BackendIntegrationTest {
     }
 
     @Test fun groceryChatClarifiesThenBuildsACart() = runBlocking {
-        auth.register(userId, "$userId@example.com", password).ok()
+        auth.register(userId, NAME, "$userId@example.com", password).ok()
         account.setConsent("ai_processing", true).ok()
         val session = chat.createSession(Category.GROCERY).ok()
         val first = chat.send(session.sessionId, Category.GROCERY, "Milk, brown bread, eggs and bananas").ok()
@@ -77,7 +81,7 @@ class BackendIntegrationTest {
     }
 
     @Test fun aRememberedDeviceResumesAndRefreshRotates() = runBlocking {
-        auth.register(userId, "$userId@example.com", password).ok()
+        auth.register(userId, NAME, "$userId@example.com", password).ok()
         val first = store.stored!!.refreshToken
         val again = HttpAuthRepository(api, store) { DeviceInfo(deviceId = "it-device-$userId", appVersion = "1.0.0") }
         assertEquals(AccountState.Remembered(userId), again.state.value)
@@ -87,7 +91,7 @@ class BackendIntegrationTest {
     }
 
     @Test fun logoutEndsTheSessionOnTheServer() = runBlocking {
-        auth.register(userId, "$userId@example.com", password).ok()
+        auth.register(userId, NAME, "$userId@example.com", password).ok()
         val token = auth.accessToken
         auth.logout()
         val stale = ApiClient(url!!).apply { tokens = object : SessionTokens { override val accessToken = token; override suspend fun refresh() = false } }
@@ -96,11 +100,42 @@ class BackendIntegrationTest {
     }
 
     @Test fun wrongPasswordAndValidationErrorsComeBackAsContractErrors() = runBlocking {
-        auth.register(userId, "$userId@example.com", password).ok()
+        auth.register(userId, NAME, "$userId@example.com", password).ok()
         auth.logout()
         assertEquals(ErrorCode.INVALID_CREDENTIALS, (auth.login(userId, "not the password", true) as ApiResult.Failure).error.code)
-        assertEquals(ErrorCode.WEAK_PASSWORD, (HttpAuthRepository(api, MemoryTokenStore()) { DeviceInfo(deviceId = "d2", appVersion = "1") }
-            .register(userId + "x", "x@example.com", "1234567890") as ApiResult.Failure).error.code)
+    }
+
+    // ---------------------------------------------------------------- CR-008: no email
+
+    @Test fun recoveryByNameAndEmailSignsInTheNewDeviceTellsTheOldOneWhyAndTheExportIsSavedInTheApp() = runBlocking {
+        auth.register(userId, NAME, "$userId@example.com", password).ok()
+        val otherApi = ApiClient(url!!)
+        val other = HttpAuthRepository(otherApi, MemoryTokenStore()) { DeviceInfo(deviceId = "it-new-$userId", appVersion = "1.0.0") }
+        assertEquals(ErrorCode.INVALID_CREDENTIALS, (other.recover("Someone Else", "$userId@example.com") as ApiResult.Failure).error.code)
+        val found = other.recover("  integration   TESTER ", "$userId@EXAMPLE.com").ok()
+        assertEquals(listOf(userId), found.map { it.userId })
+        // A weak password is a contract error and doesn't spend the token.
+        assertEquals(ErrorCode.WEAK_PASSWORD, (other.setPasswordWithRecovery(found.single().recoveryToken, "1234567890") as ApiResult.Failure).error.code)
+        other.setPasswordWithRecovery(found.single().recoveryToken, "a whole new passphrase").ok()
+        assertEquals(AccountState.SignedIn(userId), other.state.value)
+
+        assertFalse("the old device's session was revoked", auth.refresh())
+        assertEquals(AccountState.SignedOut, auth.state.value)
+        assertEquals(com.smartcart.model.SignOutReason.PASSWORD_CHANGED_ELSEWHERE, auth.signOutReason.value)
+        assertEquals(ErrorCode.INVALID_CREDENTIALS, (other.setPasswordWithRecovery(found.single().recoveryToken, "yet another passphrase") as ApiResult.Failure).error.code)
+
+        // The export is downloaded in the app (in this test, not its own: see the class note on the sign-up limit).
+        val mine = HttpAccountRepository(otherApi, other)
+        val requestId = mine.export("a whole new passphrase").ok().requestId
+        assertEquals(requestId, mine.pendingExport.value)
+        val ready = withTimeout(60_000) {
+            var x = mine.exportStatus(requestId).ok()
+            while (x.status != com.smartcart.model.ExportStatus.READY) { kotlinx.coroutines.delay(500); x = mine.exportStatus(requestId).ok() }
+            x
+        }
+        val profile = ready.export!!["profile"] as kotlinx.serialization.json.JsonObject
+        assertEquals("\"$userId\"", profile["user_id"].toString())
+        assertEquals("\"$NAME\"", profile["full_name"].toString())
     }
 
     // ---------------------------------------------------------------- Phase 4.4: the server's comparison engine
@@ -114,7 +149,7 @@ class BackendIntegrationTest {
     private fun com.smartcart.model.ComparisonQuote.of(p: ProviderKey) = providerResults.single { it.provider == p }
 
     @Test fun theServerWorksOutTheComparison() = runBlocking {
-        auth.register(userId, "$userId@example.com", password).ok()
+        auth.register(userId, NAME, "$userId@example.com", password).ok()
         val comparisons = HttpComparisonRepository(api, pollMillis = 200)
         val id = comparisons.create(request()).ok()
         val q = withTimeout(20_000) { comparisons.observe(id).toList() }.last().ok()
@@ -127,7 +162,7 @@ class BackendIntegrationTest {
     }
 
     @Test fun thePhonesReadingChangesTheServersQuote() = runBlocking {
-        auth.register(userId, "$userId@example.com", password).ok()
+        auth.register(userId, NAME, "$userId@example.com", password).ok()
         providers.refresh().ok()
         providers.setAutomationConsent(ProviderKey.BLINKIT, true).ok()
         val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Default)
@@ -156,7 +191,7 @@ class BackendIntegrationTest {
     // ---------------------------------------------------------------- Phase 4.5: tasks on the server
 
     @Test fun aTaskTheServerRunsGoesFromApprovalToAHandoffLink() = runBlocking {
-        auth.register(userId, "$userId@example.com", password).ok()
+        auth.register(userId, NAME, "$userId@example.com", password).ok()
         providers.refresh().ok()
         providers.setAutomationConsent(ProviderKey.BLINKIT, true).ok()
         val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Default)
@@ -183,7 +218,7 @@ class BackendIntegrationTest {
     }
 
     @Test fun aTaskThePhoneRunsIsReportedToTheServerWhichChecksTheCart() = runBlocking {
-        auth.register(userId, "$userId@example.com", password).ok()
+        auth.register(userId, NAME, "$userId@example.com", password).ok()
         providers.refresh().ok()
         providers.setAutomationConsent(ProviderKey.BLINKIT, true).ok()
         val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Default)

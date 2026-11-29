@@ -7,7 +7,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import com.smartcart.data.ApiResult
-import com.smartcart.app.feature.auth.VerifyEmailScreen
 import com.smartcart.app.R
 import androidx.compose.ui.res.stringResource
 import androidx.compose.runtime.setValue
@@ -25,12 +24,10 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
-import com.smartcart.app.feature.auth.ForgotPasswordScreen
-import com.smartcart.app.feature.auth.ForgotUserIdScreen
 import com.smartcart.app.feature.auth.LoginScreen
 import com.smartcart.app.feature.auth.RegisterScreen
 import com.smartcart.app.feature.auth.ReinstallScreen
-import com.smartcart.app.feature.auth.ResetPasswordScreen
+import com.smartcart.app.feature.auth.RecoverAccountScreen
 import com.smartcart.app.feature.auth.UnlockScreen
 import com.smartcart.app.feature.auth.WelcomeScreen
 import com.smartcart.app.feature.chat.ChatHistoryScreen
@@ -73,10 +70,8 @@ object Routes {
     const val LOGIN = "auth/login"
     const val UNLOCK = "auth/unlock"
     const val REINSTALL = "auth/reinstall"
-    const val FORGOT_PASSWORD = "auth/forgot-password"
-    const val VERIFY_EMAIL = "auth/verify-email"
-    const val RESET_PASSWORD = "auth/reset-password/{challengeId}"
-    const val FORGOT_USER_ID = "auth/forgot-user-id"
+    /** CR-008: S-AUTH-06 and S-AUTH-07. */
+    const val RECOVER = "auth/recover"
     const val HOME = "home"
     const val MONTH = "insights/month/{month}"
     const val CHAT = "chat/{category}"
@@ -111,7 +106,6 @@ object Routes {
     fun ready(taskId: String) = "task/$taskId/ready"
     fun manual(p: ProviderKey, quoteId: String? = null, taskId: String? = null) =
         "manual/${p.key}?quoteId=${quoteId.orEmpty()}&taskId=${taskId.orEmpty()}"
-    fun resetPassword(challengeId: String) = "auth/reset-password/$challengeId"
     fun historyImport(id: String) = "history/import/$id"
     fun historyReview(id: String) = "history/review/$id"
 }
@@ -168,11 +162,16 @@ fun AppNavHost(
         )
     }
 
-    // Leaving the signed-in state (logout, revoked or expired session) always returns to Welcome.
-    LaunchedEffect(account) {
+    // Leaving the signed-in state (logout, revoked or expired session) always returns to Welcome. CR-008: when the
+    // password was set with account recovery on another device, sign-in opens instead, saying so.
+    val signOutReason by c.auth.signOutReason.collectAsStateWithLifecycle()
+    LaunchedEffect(account, signOutReason) {
         if (account is AccountState.SignedOut) {
             val current = navController.currentDestination?.route
-            if (current != null && !current.startsWith("auth/") && current != Routes.WELCOME) {
+            if (signOutReason != null && current != Routes.LOGIN && current != Routes.RECOVER) {
+                navController.navigate(Routes.WELCOME) { popUpTo(0) { inclusive = true } }
+                navController.navigate(Routes.LOGIN)
+            } else if (current != null && !current.startsWith("auth/") && current != Routes.WELCOME) {
                 navController.navigate(Routes.WELCOME) { popUpTo(0) { inclusive = true } }
             }
         }
@@ -234,8 +233,7 @@ fun AppNavHost(
             composable(Routes.LOGIN) {
                 LoginScreen(
                     onSignedIn = ::signedIn,
-                    onForgotPassword = { navController.navigate(Routes.FORGOT_PASSWORD) },
-                    onForgotUserId = { navController.navigate(Routes.FORGOT_USER_ID) },
+                    onRecover = { navController.navigate(Routes.RECOVER) },
                     onBack = back,
                 )
             }
@@ -243,20 +241,15 @@ fun AppNavHost(
                 UnlockScreen(onContinue = ::signedIn, onUseAnother = { navController.navigate(Routes.LOGIN) { popUpTo(0) { inclusive = true } } })
             }
             composable(Routes.REINSTALL) {
-                ReinstallScreen(onLogin = { navController.navigate(Routes.LOGIN) }, onForgotPassword = { navController.navigate(Routes.FORGOT_PASSWORD) }, onBack = back)
+                ReinstallScreen(onLogin = { navController.navigate(Routes.LOGIN) }, onRecover = { navController.navigate(Routes.RECOVER) }, onBack = back)
             }
-            composable(Routes.FORGOT_PASSWORD) {
-                ForgotPasswordScreen(onCodeSent = { navController.navigate(Routes.resetPassword(it)) }, onBack = back)
-            }
-            composable(Routes.RESET_PASSWORD) { e ->
-                ResetPasswordScreen(
-                    challengeId = e.arguments?.getString("challengeId").orEmpty(),
-                    onDone = { navController.navigate(Routes.LOGIN) { popUpTo(Routes.WELCOME) } },
-                    onRestart = { navController.navigate(Routes.FORGOT_PASSWORD) { popUpTo(Routes.FORGOT_PASSWORD) { inclusive = true } } },
+            composable(Routes.RECOVER) {
+                RecoverAccountScreen(
+                    onSignedIn = ::signedIn,
+                    onSignIn = { navController.navigate(Routes.LOGIN) { popUpTo(Routes.WELCOME) } },
                     onBack = back,
                 )
             }
-            composable(Routes.FORGOT_USER_ID) { ForgotUserIdScreen(onBack = back, onLogin = { navController.navigate(Routes.LOGIN) { popUpTo(Routes.WELCOME) } }) }
 
             composable(Routes.HOME) {
                 HomeScreen(
@@ -267,10 +260,8 @@ fun AppNavHost(
                     onConnectHistory = { navController.navigate(Routes.HISTORY_CONNECT) },
                     onSettings = { navController.navigate(Routes.SETTINGS) },
                     onChatHistory = { navController.navigate(Routes.CHAT_HISTORY) },
-                    onVerifyEmail = { navController.navigate(Routes.VERIFY_EMAIL) },
                 )
             }
-            composable(Routes.VERIFY_EMAIL) { VerifyEmailScreen(onDone = back, onBack = back) }
             composable(Routes.MONTH, listOf(navArgument("month") { type = NavType.StringType })) { e ->
                 MonthDetailScreen(month = e.arguments?.getString("month").orEmpty(), onBack = back)
             }

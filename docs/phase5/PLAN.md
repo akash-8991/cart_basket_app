@@ -97,7 +97,7 @@ Phase 5 doesn't depend on partner apps, so it starts now, alongside the people-s
 Every slice is done. The P0 list was already covered; of P1, items 2, 3, 4, 5, 7, 8 and 10 are closed by code and tests. What remains needs people:
 
 - **P1 #1, external penetration test.** Brief: `docs/security/pentest-brief.md` (scope, prerequisites, priority areas mapped to the threat model, what's already tested, known limitations, rules of engagement). Before it can start: a staging environment, and a decision on mail (see below).
-- **A mail-provider integration** (found while writing the brief): the server's only sender is the development outbox, and production refuses to start with it. Recovery, verification and export emails need a real provider; choosing one is the owner's call.
+- ~~A mail-provider integration~~ (found while writing the brief): **resolved by CR-008** (D-045). SmartCart sends no email; recovery is by the name and email given at sign-up (accepted risk A-18) and exports are saved in the app.
 - **P1 #9, Play AccessibilityService policy and partner terms (R-01, R-02).**
 - **P1 #6, provider version compatibility and canaries:** needs the real adapters (4.8), which need the device spike.
 - **Owner actions:** the live Claude smoke run (`tools/ai-live-smoke.sh`), the release-signing secrets, confirming the proposed RPO/RTO and alert thresholds, and the privacy-notice wording on backups (R-05).

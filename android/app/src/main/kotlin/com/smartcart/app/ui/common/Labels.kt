@@ -255,6 +255,14 @@ fun passwordProblem(p: FieldProblem?): String? = when (p) {
 @Composable
 fun emailProblem(p: FieldProblem?): String? = p?.let { stringResource(R.string.problem_email) }
 
+/** CR-008. */
+@Composable
+fun fullNameProblem(p: FieldProblem?): String? = when (p) {
+    null -> null
+    FieldProblem.TOO_LONG -> stringResource(R.string.problem_too_long, AuthRules.FULL_NAME_MAX)
+    else -> stringResource(R.string.problem_full_name_required)
+}
+
 /** Shorthand used by screens. */
 @Composable fun Category.title(): String = stringResource(titleRes())
 @Composable fun TaskStatus.label(): String = stringResource(labelRes())

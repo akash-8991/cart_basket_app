@@ -25,9 +25,6 @@ import com.smartcart.server.auth.AuthRepository
 import com.smartcart.server.auth.AuthService
 import com.smartcart.server.auth.authRoutes
 import com.smartcart.server.auth.installAuthentication
-import com.smartcart.server.mail.MailTemplate
-import com.smartcart.server.mail.Mailer
-import com.smartcart.server.mail.OutboxMailer
 import com.smartcart.server.security.IdempotencyStore
 import com.smartcart.server.security.InMemoryIdempotencyStore
 import com.smartcart.server.security.InMemoryRateLimiter
@@ -72,15 +69,9 @@ class Services(
     val clock: Clock = Clock.systemUTC(),
     val limiter: RateLimiter = config.redisUrl?.let { com.smartcart.server.security.FailSafeRateLimiter(RedisRateLimiter(it), InMemoryRateLimiter(clock), clock) } ?: InMemoryRateLimiter(clock),
     val idempotency: IdempotencyStore = config.redisUrl?.let { com.smartcart.server.security.FailSafeIdempotencyStore(RedisIdempotencyStore(it), InMemoryIdempotencyStore(clock), clock) } ?: InMemoryIdempotencyStore(clock),
-    val mailer: Mailer = OutboxMailer(db),
     val passwords: Passwords = Passwords(),
     val intentModel: IntentModel = if (config.aiLiveCalls) AnthropicIntentModel() else RuleBasedIntentModel(),
 ) {
-    init {
-        // The outbox stores recovery codes in the database: a development convenience only.
-        require(config.env != Env.PROD || mailer !is OutboxMailer) { "configure a real Mailer for production" }
-    }
-
     val metrics = PrometheusMeterRegistry(PrometheusConfig.DEFAULT).also { m ->
         // 5.6: Redis failures fall back to this instance's memory; count them (alert SmartCartRedisFallback).
         val fallbacks = m.counter("smartcart_redis_fallback_total")
@@ -105,14 +96,13 @@ class Services(
     val providerApprovals = ProviderApprovals(db)
     val providers = ProviderService(flags, providerApprovals, meRepo, config.requireProviderApproval)
     val activity = ActivityLog(meRepo)
-    val auth = AuthService(AuthRepository(db), passwords, tokens, limiter, secrets, mailer, audit, clock, activity).also { a ->
-        // Registered up front so alerts start from zero.
-        listOf(MailTemplate.PASSWORD_RESET_CODE, MailTemplate.USER_ID_REMINDER, MailTemplate.EMAIL_VERIFICATION_CODE)
-            .forEach { t -> metrics.counter("smartcart_mail_failures_total", "template", t.name.lowercase()) }
-        a.onMailFailure = { t -> metrics.counter("smartcart_mail_failures_total", "template", t.name.lowercase()).increment() }
-    }
+    val auth = AuthService(AuthRepository(db), passwords, tokens, limiter, secrets, audit, clock, activity)
     val me = MeService(meRepo, auth, activity, limiter, audit, clock)
-    val dataRequests = DataRequestProcessor(meRepo, mailer, activity, audit, clock)
+    private val meRepoForPurge = meRepo
+    val dataRequests = DataRequestProcessor(meRepo, activity, audit, clock)
+
+    /** CR-008: ready exports are downloadable for 7 days, then deleted. */
+    fun purgeExpiredExports(): Int = meRepoForPurge.purgeExpiredExports(clock.instant())
     val gateway = ClaudeGateway(intentModel, flags, limiter, metrics, dailyCallCap = config.aiDailyCallCap, clock = clock)
     val chat = ChatService(ChatRepository(db), gateway, me, flags, limiter, clock).also { c ->
         dataRequests.onErase("chat") { userId -> c.deleteAll(userId) }
@@ -140,6 +130,7 @@ fun main() {
                 runCatching { services.dataRequests.processPending() }
                 runCatching { services.chat.purgeExpired() }
                 runCatching { services.phase4.purgeExpired() }
+                runCatching { services.purgeExpiredExports() }
                 delay(30_000)
             }
         }

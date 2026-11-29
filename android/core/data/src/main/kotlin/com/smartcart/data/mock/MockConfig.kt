@@ -15,8 +15,8 @@ data class MockConfig(
     val login: LoginScenario = LoginScenario.SUCCESS,
     val register: RegisterScenario = RegisterScenario.SUCCESS,
     val sessionRestore: SessionRestoreScenario = SessionRestoreScenario.VALID,
-    val resetPassword: ResetScenario = ResetScenario.SUCCESS,
-    val recovery: RecoveryScenario = RecoveryScenario.ACCEPTED,
+    val recovery: RecoveryScenario = RecoveryScenario.MATCH,
+    val export: ExportScenario = ExportScenario.READY,
     val dashboard: DashboardScenario = DashboardScenario.SUCCESS,
     val chat: ChatScenario = ChatScenario.CLARIFY_FIRST,
     val comparison: ComparisonScenario = ComparisonScenario.AUTO,
@@ -30,9 +30,11 @@ data class MockConfig(
 
 enum class LoginScenario { SUCCESS, INVALID_CREDENTIALS, ACCOUNT_LOCKED, SERVER_ERROR }
 enum class RegisterScenario { SUCCESS, USER_ID_UNAVAILABLE, WEAK_PASSWORD, SERVER_ERROR }
-enum class SessionRestoreScenario { VALID, EXPIRED }
-enum class ResetScenario { SUCCESS, EXPIRED }
-enum class RecoveryScenario { ACCEPTED, RATE_LIMITED }
+enum class SessionRestoreScenario { VALID, EXPIRED, PASSWORD_CHANGED_ELSEWHERE }
+/** CR-008: recovery by name and email. EXPIRED_TOKEN: the 10 minutes ran out before the new password was set. */
+enum class RecoveryScenario { MATCH, NO_MATCH, RATE_LIMITED, EXPIRED_TOKEN }
+/** CR-008: whether a requested export is ready to save yet. */
+enum class ExportScenario { READY, PREPARING }
 enum class DashboardScenario { SUCCESS, STALE, EMPTY, ERROR }
 enum class ChatScenario { CLARIFY_FIRST, DIRECT, DEGRADED, ERROR }
 enum class ComparisonScenario { AUTO, PARTIAL_COVERAGE, STALE, INCOMPARABLE, UNAVAILABLE, PRICE_CHANGED, MANUAL_ONLY, ERROR }

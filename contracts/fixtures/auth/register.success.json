@@ -6,6 +6,5 @@
     "refresh_token": "mock-refresh-token",
     "access_expires_in_seconds": 900
   },
-  "email_verification_required": true,
   "session_expires_at": "2026-12-22T05:00:00Z"
 }

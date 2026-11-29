@@ -7,7 +7,7 @@ import java.sql.Timestamp
 import java.time.Instant
 import javax.sql.DataSource
 
-data class User(val userId: String, val email: String, val emailVerified: Boolean, val passwordHash: String, val deletionRequested: Boolean = false)
+data class User(val userId: String, val email: String, val fullName: String, val passwordHash: String, val deletionRequested: Boolean = false)
 
 data class Device(val deviceId: String, val platform: String, val appVersion: String, val osVersion: String?, val model: String? = null) {
     /** What the sessions list shows: the model when the app sends one (CR-002 B), else the OS. */
@@ -22,6 +22,7 @@ data class Session(
     val lastSeenAt: Instant,
     val expiresAt: Instant,
     val revokedAt: Instant?,
+    val revokeReason: String? = null,
 ) {
     fun isActive(now: Instant) = revokedAt == null && expiresAt.isAfter(now)
 }
@@ -33,7 +34,6 @@ sealed interface RefreshUse {
     data class Fresh(val session: Session) : RefreshUse
 }
 
-data class Challenge(val challengeId: String, val userId: String, val codeHash: ByteArray, val expiresAt: Instant, val attempts: Int, val consumedAt: Instant?)
 
 /**
  * All auth persistence. Every query that touches a session or challenge on behalf of a user filters by
@@ -42,27 +42,28 @@ data class Challenge(val challengeId: String, val userId: String, val codeHash: 
 class AuthRepository(private val db: DataSource) {
 
     /** False if the user ID is taken. */
-    fun createUser(userId: String, email: String, passwordHash: String, termsVersion: String, privacyVersion: String): Boolean =
+    fun createUser(userId: String, fullName: String, email: String, passwordHash: String, termsVersion: String, privacyVersion: String): Boolean =
         db.connection.use { c ->
             c.prepareStatement(
-                "insert into users(user_id, email, password_hash, terms_version, privacy_version) values (?,?,?,?,?) on conflict (user_id) do nothing",
+                "insert into users(user_id, full_name, email, password_hash, terms_version, privacy_version) values (?,?,?,?,?,?) on conflict (user_id) do nothing",
             ).use { st ->
-                st.setString(1, userId); st.setString(2, email); st.setString(3, passwordHash); st.setString(4, termsVersion); st.setString(5, privacyVersion)
+                st.setString(1, userId); st.setString(2, fullName); st.setString(3, email); st.setString(4, passwordHash); st.setString(5, termsVersion); st.setString(6, privacyVersion)
                 st.executeUpdate() == 1
             }
         }
 
     fun findUser(userId: String): User? = db.connection.use { c ->
-        c.prepareStatement("select user_id, email, email_verified, password_hash, deletion_requested_at is not null from users where user_id = ?").use { st ->
+        c.prepareStatement("select user_id, email, full_name, password_hash, deletion_requested_at is not null from users where user_id = ?").use { st ->
             st.setString(1, userId)
-            st.executeQuery().use { rs -> if (rs.next()) User(rs.getString(1), rs.getString(2), rs.getBoolean(3), rs.getString(4), rs.getBoolean(5)) else null }
+            st.executeQuery().use { rs -> if (rs.next()) User(rs.getString(1), rs.getString(2), rs.getString(3), rs.getString(4), rs.getBoolean(5)) else null }
         }
     }
 
-    fun userIdsForEmail(email: String): List<String> = db.connection.use { c ->
-        c.prepareStatement("select user_id from users where lower(email) = lower(?) and deletion_requested_at is null order by user_id").use { st ->
+    /** Accounts with this email (any case), not being deleted; CR-008 recovery then matches the name. */
+    fun usersForEmail(email: String): List<User> = db.connection.use { c ->
+        c.prepareStatement("select user_id, email, full_name, password_hash from users where lower(email) = lower(?) and deletion_requested_at is null order by user_id").use { st ->
             st.setString(1, email)
-            st.executeQuery().use { rs -> buildList { while (rs.next()) add(rs.getString(1)) } }
+            st.executeQuery().use { rs -> buildList { while (rs.next()) add(User(rs.getString(1), rs.getString(2), rs.getString(3), rs.getString(4))) } }
         }
     }
 
@@ -135,66 +136,35 @@ class AuthRepository(private val db: DataSource) {
         }
     }
 
-    /** Replaces any earlier code: only the newest one works (CR-003 §2). */
-    fun putEmailVerification(userId: String, codeHash: ByteArray, now: Instant, expiresAt: Instant) = db.connection.use { c ->
+    // ------------------------------------------------------------------ CR-008 recovery tokens
+
+    /** The account's one live recovery token; a newer one replaces the older. */
+    fun putRecoveryToken(userId: String, tokenHash: String, now: Instant, expiresAt: Instant) = db.connection.use { c ->
         c.prepareStatement(
-            """insert into email_verifications(user_id, code_hash, created_at, expires_at, attempts) values (?,?,?,?,0)
-               on conflict (user_id) do update set code_hash = excluded.code_hash, created_at = excluded.created_at, expires_at = excluded.expires_at, attempts = 0""",
+            """insert into recovery_tokens(user_id, token_hash, created_at, expires_at) values (?,?,?,?)
+               on conflict (user_id) do update set token_hash = excluded.token_hash, created_at = excluded.created_at, expires_at = excluded.expires_at, used_at = null""",
         ).use { st ->
-            st.setString(1, userId); st.setBytes(2, codeHash); st.setTimestamp(3, Timestamp.from(now)); st.setTimestamp(4, Timestamp.from(expiresAt)); st.executeUpdate()
-        }
-    }
-
-    data class EmailVerification(val codeHash: ByteArray, val expiresAt: Instant, val attempts: Int)
-
-    fun emailVerification(userId: String): EmailVerification? = db.connection.use { c ->
-        c.prepareStatement("select code_hash, expires_at, attempts from email_verifications where user_id = ?").use { st ->
-            st.setString(1, userId)
-            st.executeQuery().use { rs -> if (rs.next()) EmailVerification(rs.getBytes(1), rs.getTimestamp(2).toInstant(), rs.getInt(3)) else null }
-        }
-    }
-
-    fun recordWrongVerificationCode(userId: String) = db.connection.use { c ->
-        c.prepareStatement("update email_verifications set attempts = attempts + 1 where user_id = ?").use { st -> st.setString(1, userId); st.executeUpdate() }
-    }
-
-    /** Marks the email verified and spends the code, in one transaction. */
-    fun completeEmailVerification(userId: String) = db.transaction { c ->
-        c.prepareStatement("update users set email_verified = true where user_id = ?").use { st -> st.setString(1, userId); st.executeUpdate() }
-        c.prepareStatement("delete from email_verifications where user_id = ?").use { st -> st.setString(1, userId); st.executeUpdate() }
-    }
-
-    fun createChallenge(challengeId: String, userId: String, codeHash: ByteArray, now: Instant, expiresAt: Instant) = db.connection.use { c ->
-        c.prepareStatement("insert into recovery_challenges(challenge_id, user_id, code_hash, created_at, expires_at) values (?,?,?,?,?)").use { st ->
-            st.setString(1, challengeId); st.setString(2, userId); st.setBytes(3, codeHash); st.setTimestamp(4, Timestamp.from(now)); st.setTimestamp(5, Timestamp.from(expiresAt))
+            st.setString(1, userId); st.setString(2, tokenHash); st.setTimestamp(3, Timestamp.from(now)); st.setTimestamp(4, Timestamp.from(expiresAt))
             st.executeUpdate()
         }
     }
 
-    fun challenge(challengeId: String): Challenge? = db.connection.use { c ->
-        c.prepareStatement("select challenge_id, user_id, code_hash, expires_at, attempts, consumed_at from recovery_challenges where challenge_id = ?").use { st ->
-            st.setString(1, challengeId)
-            st.executeQuery().use { rs ->
-                if (!rs.next()) null else Challenge(rs.getString(1), rs.getString(2), rs.getBytes(3), rs.getTimestamp(4).toInstant(), rs.getInt(5), rs.getTimestamp(6)?.toInstant())
-            }
+    /** Whose live (unused, unexpired) token this is, without using it. */
+    fun recoveryTokenOwner(tokenHash: String, now: Instant): String? = db.connection.use { c ->
+        c.prepareStatement("select user_id from recovery_tokens where token_hash = ? and used_at is null and expires_at > ?").use { st ->
+            st.setString(1, tokenHash); st.setTimestamp(2, Timestamp.from(now))
+            st.executeQuery().use { rs -> if (rs.next()) rs.getString(1) else null }
         }
     }
 
-    fun recordWrongCode(challengeId: String) = db.connection.use { c ->
-        c.prepareStatement("update recovery_challenges set attempts = attempts + 1 where challenge_id = ?").use { st -> st.setString(1, challengeId); st.executeUpdate() }
-    }
-
-    /** Sets the new password and consumes the challenge in one transaction; false if it was already used. */
-    fun resetPassword(challengeId: String, userId: String, passwordHash: String, now: Instant): Boolean = db.transaction { c ->
-        val consumed = c.prepareStatement("update recovery_challenges set consumed_at = ? where challenge_id = ? and user_id = ? and consumed_at is null").use { st ->
-            st.setTimestamp(1, Timestamp.from(now)); st.setString(2, challengeId); st.setString(3, userId); st.executeUpdate() == 1
+    /** Uses the token and sets the new password in one transaction; false if it was used or expired meanwhile. */
+    fun setPasswordWithRecovery(tokenHash: String, userId: String, passwordHash: String, now: Instant): Boolean = db.transaction { c ->
+        val used = c.prepareStatement("update recovery_tokens set used_at = ? where token_hash = ? and user_id = ? and used_at is null and expires_at > ?").use { st ->
+            st.setTimestamp(1, Timestamp.from(now)); st.setString(2, tokenHash); st.setString(3, userId); st.setTimestamp(4, Timestamp.from(now))
+            st.executeUpdate() == 1
         }
-        if (consumed) {
-            c.prepareStatement("update users set password_hash = ?, password_changed_at = ? where user_id = ?").use { st ->
-                st.setString(1, passwordHash); st.setTimestamp(2, Timestamp.from(now)); st.setString(3, userId); st.executeUpdate()
-            }
-        }
-        consumed
+        if (used) c.prepareStatement("update users set password_hash = ? where user_id = ?").use { st -> st.setString(1, passwordHash); st.setString(2, userId); st.executeUpdate() }
+        used
     }
 
     private fun insertRefresh(c: Connection, hash: ByteArray, sessionId: String, now: Instant) {
@@ -217,9 +187,10 @@ class AuthRepository(private val db: DataSource) {
         lastSeenAt = getTimestamp("last_seen_at").toInstant(),
         expiresAt = getTimestamp("expires_at").toInstant(),
         revokedAt = getTimestamp("revoked_at")?.toInstant(),
+        revokeReason = getString("revoke_reason"),
     )
 
     private companion object {
-        const val SESSION_SELECT = "select session_id, user_id, device_id, platform, app_version, os_version, device_model, remembered, last_seen_at, expires_at, revoked_at from sessions"
+        const val SESSION_SELECT = "select session_id, user_id, device_id, platform, app_version, os_version, device_model, remembered, last_seen_at, expires_at, revoked_at, revoke_reason from sessions"
     }
 }

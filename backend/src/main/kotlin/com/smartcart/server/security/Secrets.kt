@@ -21,25 +21,6 @@ class Secrets(private val master: ByteArray) {
 
     fun hmacHex(label: String, data: String): String = hmac(label, data).joinToString("") { "%02x".format(it) }
 
-    /**
-     * Challenge IDs carry their issue time and a MAC, so the server can tell when *any* challenge ID
-     * expires — including ones issued for non-existent accounts — and answer both cases identically.
-     */
-    fun signedChallengeId(issuedAt: Instant, random: SecureRandom = SecureRandom()): String {
-        val body = ByteBuffer.allocate(8 + 12).putLong(issuedAt.toEpochMilli()).put(ByteArray(12).also(random::nextBytes)).array()
-        val mac = hmac(subKey("challenge-id"), body).copyOf(16)
-        return "chl_" + B64.encodeToString(body + mac)
-    }
-
-    /** Issue time of a challenge ID we signed, or null if it is malformed or forged. */
-    fun challengeIssuedAt(challengeId: String): Instant? {
-        val raw = runCatching { B64D.decode(challengeId.removePrefix("chl_")) }.getOrNull() ?: return null
-        if (!challengeId.startsWith("chl_") || raw.size != 36) return null
-        val body = raw.copyOfRange(0, 20)
-        if (!MessageDigest.isEqual(hmac(subKey("challenge-id"), body).copyOf(16), raw.copyOfRange(20, 36))) return null
-        return Instant.ofEpochMilli(ByteBuffer.wrap(body).long)
-    }
-
     companion object {
         private val B64 = Base64.getUrlEncoder().withoutPadding()
         private val B64D = Base64.getUrlDecoder()

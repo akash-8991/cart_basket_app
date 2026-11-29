@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Smart Shopping Chat Assistant API
-  version: 1.6.0
+  version: 2.0.0
   description: |
     Contract-first API for the Android client (Phase 0 draft, frozen at `frontend-freeze-v1.4`).
 
@@ -114,73 +114,6 @@ paths:
       responses:
         '204': { description: Session ended. }
         '401': { $ref: '#/components/responses/Error' }
-        default: { $ref: '#/components/responses/Error' }
-
-  /v1/auth/forgot-password:
-    post:
-      tags: [auth]
-      operationId: forgotPassword
-      security: []
-      parameters:
-        - $ref: '#/components/parameters/CorrelationId'
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: '#/components/schemas/ForgotPasswordRequest' }
-      responses:
-        '202':
-          description: Always returned, whether or not the details match (enumeration-resistant).
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/RecoveryAccepted' }
-        '400': { $ref: '#/components/responses/Error' }
-        '429': { $ref: '#/components/responses/RateLimited' }
-        default: { $ref: '#/components/responses/Error' }
-
-  /v1/auth/reset-password:
-    post:
-      tags: [auth]
-      operationId: resetPassword
-      security: []
-      parameters:
-        - $ref: '#/components/parameters/CorrelationId'
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: '#/components/schemas/ResetPasswordRequest' }
-      responses:
-        '200':
-          description: Password changed; all other sessions revoked.
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/ResetPasswordResponse' }
-        '400': { $ref: '#/components/responses/Error' }
-        '410': { $ref: '#/components/responses/Error' }
-        '429': { $ref: '#/components/responses/RateLimited' }
-        default: { $ref: '#/components/responses/Error' }
-
-  /v1/auth/forgot-user-id:
-    post:
-      tags: [auth]
-      operationId: forgotUserId
-      security: []
-      parameters:
-        - $ref: '#/components/parameters/CorrelationId'
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: '#/components/schemas/ForgotUserIdRequest' }
-      responses:
-        '202':
-          description: Always returned. The user ID is only ever sent to the verified email.
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/RecoveryAccepted' }
-        '400': { $ref: '#/components/responses/Error' }
-        '429': { $ref: '#/components/responses/RateLimited' }
         default: { $ref: '#/components/responses/Error' }
 
   /v1/auth/sessions:
@@ -316,7 +249,7 @@ paths:
             schema: { $ref: '#/components/schemas/StepUp' }
       responses:
         '202':
-          description: Export queued; delivered to the verified email.
+          description: Export queued; download it in the app when it is ready (GET /v1/me/data/export/{requestId}).
           content:
             application/json:
               schema: { $ref: '#/components/schemas/DataRequestAccepted' }
@@ -843,45 +776,6 @@ paths:
         '400': { $ref: '#/components/responses/Error' }
         '401': { $ref: '#/components/responses/Error' }
         default: { $ref: '#/components/responses/Error' }
-  /v1/auth/verify-email:
-    post:
-      operationId: verifyEmail
-      tags: [auth]
-      summary: Confirm the account email with the code sent to it.
-      parameters:
-        - $ref: '#/components/parameters/CorrelationId'
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: '#/components/schemas/VerifyEmailRequest' }
-      responses:
-        '200':
-          description: Email verified.
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/Profile' }
-        '400': { $ref: '#/components/responses/Error' }
-        '401': { $ref: '#/components/responses/Error' }
-        '410': { $ref: '#/components/responses/Error' }
-        '429': { $ref: '#/components/responses/RateLimited' }
-        default: { $ref: '#/components/responses/Error' }
-  /v1/auth/verify-email/resend:
-    post:
-      operationId: resendEmailVerification
-      tags: [auth]
-      summary: Send a new verification code to the account email.
-      parameters:
-        - $ref: '#/components/parameters/CorrelationId'
-      responses:
-        '202':
-          description: A new code was sent (the previous one stops working).
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/RecoveryAccepted' }
-        '401': { $ref: '#/components/responses/Error' }
-        '429': { $ref: '#/components/responses/RateLimited' }
-        default: { $ref: '#/components/responses/Error' }
   /v1/comparison/quotes/{quoteId}/observations:
     post:
       tags: [comparison]
@@ -997,6 +891,74 @@ paths:
         '404': { $ref: '#/components/responses/Error' }
         '409': { $ref: '#/components/responses/Error' }
         '429': { $ref: '#/components/responses/RateLimited' }
+        default: { $ref: '#/components/responses/Error' }
+  /v1/auth/recover:
+    post:
+      tags: [auth]
+      operationId: recoverAccount
+      summary: Find an account by the full name and email given at sign-up.
+      description: "No email is sent (CR-008). If the name and email match, returns each matching account's user ID and a single-use recovery token valid for 10 minutes. No match answers invalid_credentials, whatever the reason. Limited to 5 attempts an hour per email (then an hour's lock), 5 per device and 20 per IP.\n"
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RecoverAccountRequest' }
+      responses:
+        '200':
+          description: The matching accounts.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RecoveryResult' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        default: { $ref: '#/components/responses/Error' }
+  /v1/auth/recover/password:
+    post:
+      tags: [auth]
+      operationId: setPasswordWithRecovery
+      summary: Set a new password with a recovery token; signs in on this device and signs out every other.
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/CorrelationId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RecoveryPasswordRequest' }
+      responses:
+        '200':
+          description: Signed in with the new password.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AuthSession' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        default: { $ref: '#/components/responses/Error' }
+  /v1/me/data/export/{requestId}:
+    get:
+      tags: [me]
+      operationId: getExport
+      summary: An export's status and, once ready, the data itself.
+      parameters:
+        - $ref: '#/components/parameters/CorrelationId'
+        - name: requestId
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: The export as it stands.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DataExport' }
+        '401': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
         default: { $ref: '#/components/responses/Error' }
 
 components:
@@ -1144,10 +1106,10 @@ components:
     RegisterRequest:
       type: object
       additionalProperties: false
-      required: [user_id, email, password, accepted_terms_version, accepted_privacy_version, device]
+      required: [user_id, email, password, accepted_terms_version, accepted_privacy_version, device, full_name]
       properties:
         user_id: { type: string, minLength: 4, maxLength: 30, pattern: '^[a-z0-9._-]+$' }
-        email: { type: string, format: email }
+        email: { type: string, format: email, description: Used only to recover the account; SmartCart never sends email (CR-008). }
         password: { type: string, minLength: 10, maxLength: 128, writeOnly: true }
         accepted_terms_version: { type: string }
         accepted_privacy_version: { type: string }
@@ -1156,6 +1118,11 @@ components:
           type: boolean
           default: true
           description: false gives a 12-hour session instead of 30 days, as on login.
+        full_name:
+          type: string
+          minLength: 1
+          maxLength: 80
+          description: Asked again with the email to recover the account (CR-008).
     LoginRequest:
       type: object
       additionalProperties: false
@@ -1183,49 +1150,12 @@ components:
     AuthSession:
       type: object
       additionalProperties: false
-      required: [user_id, session_id, tokens, email_verification_required]
+      required: [user_id, session_id, tokens]
       properties:
         user_id: { type: string }
         session_id: { type: string }
         tokens: { $ref: '#/components/schemas/TokenPair' }
-        email_verification_required: { type: boolean }
         session_expires_at: { type: [string, 'null'], format: date-time }
-    ForgotPasswordRequest:
-      type: object
-      additionalProperties: false
-      required: [user_id, email]
-      properties:
-        user_id: { type: string }
-        email: { type: string, format: email }
-    ForgotUserIdRequest:
-      type: object
-      additionalProperties: false
-      required: [email]
-      properties:
-        email: { type: string, format: email }
-    RecoveryAccepted:
-      type: object
-      additionalProperties: false
-      required: [message, challenge_id, expires_in_seconds]
-      properties:
-        message: { type: string }
-        challenge_id: { type: string, description: Issued in every case so responses are indistinguishable. }
-        expires_in_seconds: { type: integer }
-    ResetPasswordRequest:
-      type: object
-      additionalProperties: false
-      required: [challenge_id, code, new_password]
-      properties:
-        challenge_id: { type: string }
-        code: { type: string, minLength: 6, maxLength: 8 }
-        new_password: { type: string, minLength: 10, maxLength: 128, writeOnly: true }
-    ResetPasswordResponse:
-      type: object
-      additionalProperties: false
-      required: [password_reset, all_other_sessions_revoked]
-      properties:
-        password_reset: { type: boolean }
-        all_other_sessions_revoked: { type: boolean }
     DeviceSession:
       type: object
       additionalProperties: false
@@ -1260,13 +1190,13 @@ components:
     Profile:
       type: object
       additionalProperties: false
-      required: [user_id, email_masked, email_verified, privacy_mode, created_at]
+      required: [user_id, email_masked, privacy_mode, created_at, full_name]
       properties:
         user_id: { type: string }
         email_masked: { type: string, examples: ['a***@e***.com'] }
-        email_verified: { type: boolean }
         privacy_mode: { $ref: '#/components/schemas/PrivacyMode' }
         created_at: { type: string, format: date-time }
+        full_name: { type: string }
     Consent:
       type: object
       additionalProperties: false
@@ -2067,15 +1997,6 @@ components:
       required: [privacy_mode]
       properties:
         privacy_mode: { $ref: '#/components/schemas/PrivacyMode' }
-    VerifyEmailRequest:
-      type: object
-      additionalProperties: false
-      required: [code]
-      properties:
-        code:
-          type: string
-          minLength: 6
-          maxLength: 8
     AdapterRef:
       type: object
       additionalProperties: false
@@ -2302,3 +2223,65 @@ components:
           type: [string, 'null']
           maxLength: 40
         extraction_confidence: { $ref: '#/components/schemas/Confidence' }
+    RecoverAccountRequest:
+      type: object
+      additionalProperties: false
+      required: [full_name, email, device]
+      properties:
+        full_name:
+          type: string
+          minLength: 1
+          maxLength: 80
+        email: { type: string, format: email }
+        device: { $ref: '#/components/schemas/DeviceInfo' }
+    RecoveryResult:
+      type: object
+      additionalProperties: false
+      required: [accounts]
+      properties:
+        accounts:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            additionalProperties: false
+            required: [user_id, recovery_token, expires_at]
+            properties:
+              user_id: { type: string }
+              recovery_token:
+                type: string
+                pattern: ^[A-Za-z0-9_-]{43}$
+                description: Single use; 10 minutes.
+              expires_at: { type: string, format: date-time }
+    RecoveryPasswordRequest:
+      type: object
+      additionalProperties: false
+      required: [recovery_token, new_password, device]
+      properties:
+        recovery_token: { type: string, pattern: '^[A-Za-z0-9_-]{43}$' }
+        new_password:
+          type: string
+          minLength: 10
+          maxLength: 128
+          writeOnly: true
+        device: { $ref: '#/components/schemas/DeviceInfo' }
+        remember_device: { type: boolean, default: true }
+    DataExport:
+      type: object
+      additionalProperties: false
+      required: [request_id, status]
+      properties:
+        request_id: { type: string }
+        status:
+          type: string
+          enum: [queued, in_progress, ready, failed, expired]
+        ready_at:
+          type: [string, 'null']
+          format: date-time
+        expires_at:
+          type: [string, 'null']
+          format: date-time
+          description: Ready exports can be downloaded for 7 days.
+        export:
+          type: [object, 'null']
+          description: The person's data (profile, consents, activity, chats, order history, cart tasks); present only when ready.

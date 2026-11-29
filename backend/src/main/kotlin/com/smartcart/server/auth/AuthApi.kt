@@ -13,6 +13,8 @@ data class DeviceInfo(val deviceId: String, val platform: String, val appVersion
 @Serializable
 data class RegisterRequest(
     val userId: String,
+    /** CR-008: asked again with the email to recover the account. */
+    val fullName: String,
     val email: String,
     val password: String,
     val acceptedTermsVersion: String,
@@ -29,16 +31,16 @@ data class LoginRequest(val userId: String, val password: String, val device: De
 data class RefreshRequest(val refreshToken: String, val deviceId: String)
 
 @Serializable
-data class ForgotPasswordRequest(val userId: String, val email: String)
+data class RecoverAccountRequest(val fullName: String, val email: String, val device: DeviceInfo)
 
 @Serializable
-data class ForgotUserIdRequest(val email: String)
+data class RecoveredAccountOut(val userId: String, val recoveryToken: String, val expiresAt: String)
 
 @Serializable
-data class ResetPasswordRequest(val challengeId: String, val code: String, val newPassword: String)
+data class RecoveryResult(val accounts: List<RecoveredAccountOut>)
 
 @Serializable
-data class VerifyEmailRequest(val code: String)
+data class RecoveryPasswordRequest(val recoveryToken: String, val newPassword: String, val device: DeviceInfo, val rememberDevice: Boolean = true)
 
 @Serializable
 data class TokenPair(val accessToken: String, val refreshToken: String, val accessExpiresInSeconds: Int)
@@ -48,15 +50,8 @@ data class AuthSession(
     val userId: String,
     val sessionId: String,
     val tokens: TokenPair,
-    val emailVerificationRequired: Boolean,
     val sessionExpiresAt: String?,
 )
-
-@Serializable
-data class RecoveryAccepted(val message: String, val challengeId: String, val expiresInSeconds: Int)
-
-@Serializable
-data class ResetPasswordResponse(val passwordReset: Boolean, val allOtherSessionsRevoked: Boolean)
 
 @Serializable
 data class DeviceSession(

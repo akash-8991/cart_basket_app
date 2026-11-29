@@ -3,11 +3,9 @@ package com.smartcart.server.me
 import com.smartcart.server.chat.allowAi
 import com.smartcart.server.chat.newChat
 import com.smartcart.server.chat.say
-import com.smartcart.server.mail.MailTemplate
 import com.smartcart.server.providers.approve
 import com.smartcart.server.providers.setFlag
 import com.smartcart.server.support.PASSWORD
-import com.smartcart.server.support.RecordingMailer
 import com.smartcart.server.support.getAuthed
 import com.smartcart.server.support.postJson
 import com.smartcart.server.support.putJson
@@ -98,17 +96,18 @@ class EverythingIsErasedTest {
     }
 
     @Test fun theExportIncludesChatsOrdersAndTasks() {
-        val mail = RecordingMailer()
-        withApp(testServices(mailer = mail)) { s ->
+        withApp { s ->
             val t = client.register().tokens.accessToken
             client.allowAi(t)
             client.say(t, client.newChat(t), "2 x eggs and brown bread")
             client.syncOrders(t)
             client.makeTask(t)
 
-            assertEquals(202, client.postJson("/v1/me/data/export", """{"password":"$PASSWORD"}""", key, t).status.value)
+            val accepted = client.postJson("/v1/me/data/export", """{"password":"$PASSWORD"}""", key, t)
+            assertEquals(202, accepted.status.value)
             s.dataRequests.processPending()
-            val export = Json.parseToJsonElement(mail.sent.single { it.template == MailTemplate.DATA_EXPORT }.params.getValue("export_json")).jsonObject
+            val id = accepted.obj().s("request_id")
+            val export = client.getAuthed("/v1/me/data/export/$id", t).obj()["export"]!!.jsonObject
             val chats = export["chats"]!!.jsonArray
             assertTrue("2 x eggs and brown bread" in chats.toString(), "chat messages, as stored (redacted)")
             assertEquals(2, export["order_history"]!!.jsonArray.size)

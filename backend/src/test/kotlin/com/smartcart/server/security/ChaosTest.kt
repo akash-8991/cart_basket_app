@@ -1,10 +1,7 @@
 package com.smartcart.server.security
 
 import com.smartcart.server.Services
-import com.smartcart.server.mail.MailTemplate
-import com.smartcart.server.mail.Mailer
 import com.smartcart.server.support.MutableClock
-import com.smartcart.server.support.RecordingMailer
 import com.smartcart.server.support.TestDb
 import com.smartcart.server.support.errorCode
 import com.smartcart.server.support.getAuthed
@@ -29,7 +26,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
- * Phase 5.6 (audit §17.5): what the server does when what it depends on fails. Expected every time: a safe answer,
+ * Phase 5.6 (audit §17.5): what the server does when what it depends on fails (mail went with CR-008). Expected every time: a safe answer,
  * nothing half-done, and a clear way to recover — never a hang, a crash, or an answer that leaks something.
  */
 class ChaosTest {
@@ -65,8 +62,8 @@ class ChaosTest {
         override fun getParentLogger(): Logger = real.parentLogger
     }
 
-    private fun services(db: DataSource = TestDb.fresh(), limiter: RateLimiter = InMemoryRateLimiter(clock), idempotency: IdempotencyStore = InMemoryIdempotencyStore(clock), mailer: Mailer = RecordingMailer()) =
-        Services(testConfig(), db, clock = clock, limiter = limiter, idempotency = idempotency, mailer = mailer)
+    private fun services(db: DataSource = TestDb.fresh(), limiter: RateLimiter = InMemoryRateLimiter(clock), idempotency: IdempotencyStore = InMemoryIdempotencyStore(clock)) =
+        Services(testConfig(), db, clock = clock, limiter = limiter, idempotency = idempotency)
 
     @Test fun whenRedisFailsLimitsAndIdempotencyKeepWorkingOnThisInstance() {
         val redisLimits = FlakyLimiter(InMemoryRateLimiter(clock))
@@ -115,29 +112,6 @@ class ChaosTest {
 
             db.down = false
             assertEquals(200, client.getAuthed("/v1/me", t).status.value, "and recovers by itself")
-        }
-    }
-
-    @Test fun whenMailFailsRecoveryStillAnswersTheSameForEveryone() {
-        val mailer = object : Mailer {
-            var down = false
-            override fun send(to: String, template: MailTemplate, params: Map<String, String>) { if (down) throw java.io.IOException("mail provider down") }
-        }
-        val s = services(mailer = mailer)
-        withApp(s) {
-            client.register()
-            mailer.down = true
-            val real = client.postJson("/v1/auth/forgot-password", """{"user_id":"priya.k","email":"priya@example.com"}""")
-            val unknown = client.postJson("/v1/auth/forgot-password", """{"user_id":"nobody.here","email":"nobody@example.com"}""")
-            assertEquals(unknown.status.value, real.status.value, "a real account and an unknown one look the same (A-02)")
-            assertEquals(unknown.normalisedBody(), real.normalisedBody())
-            assertEquals(1.0, s.metrics.counter("smartcart_mail_failures_total", "template", "password_reset_code").count())
-
-            // Registration doesn't fail half-way: the account is made, and the code can be sent again later.
-            val reg = client.postJson("/v1/auth/register", registerBody("ravi.s", "ravi@example.com", deviceId = "dev-9"), key)
-            assertEquals(201, reg.status.value, reg.bodyAsText())
-            mailer.down = false
-            client.login("ravi.s", deviceId = "dev-9") // the account works
         }
     }
 }

@@ -71,11 +71,11 @@ class RateLimitMatrixTest {
         client.postJson("/v1/auth/refresh", """{"refresh_token":"$refresh","device_id":"dev-1"}""").assertLimited("the 31st refresh")
     }
 
-    @Test fun passwordRecoveryPerAccountIs3AnHour() = withApp(testServices(clock = clock)) {
+    @Test fun accountRecoveryIs5AnHourPerEmail() = withApp(testServices(clock = clock)) {
         client.register()
-        val body = """{"user_id":"priya.k","email":"priya@example.com"}"""
-        repeat(3) { client.postJson("/v1/auth/forgot-password", body).assertNotLimited("request ${it + 1}") }
-        client.postJson("/v1/auth/forgot-password", body).assertLimited("the 4th")
+        fun body(dev: String) = """{"full_name":"Somebody","email":"priya@example.com","device":${com.smartcart.server.support.device(dev)}}"""
+        repeat(5) { client.postJson("/v1/auth/recover", body("dev-$it")).assertNotLimited("attempt ${it + 1}") }
+        client.postJson("/v1/auth/recover", body("dev-9")).assertLimited("the 6th for one email")
     }
 
     @Test fun chatIs60MessagesAnHour() = withApp(testServices(clock = clock)) {

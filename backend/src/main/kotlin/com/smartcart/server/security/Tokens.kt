@@ -67,8 +67,8 @@ class Tokens(keys: SigningKeys, private val clock: Clock, val accessTtl: Duratio
 
     fun newId(prefix: String): String = prefix + "_" + b64url.encodeToString(ByteArray(12).also(random::nextBytes))
 
-    /** Six-digit recovery code. */
-    fun newCode(): String = (random.nextInt(900_000) + 100_000).toString()
+    /** CR-008 recovery token: 256 random bits, URL-safe (43 characters). Only a keyed hash of it is stored. */
+    fun newRecoveryToken(): String = b64url.encodeToString(ByteArray(32).also(random::nextBytes))
 
     companion object {
         const val ISSUER = "smartcart"

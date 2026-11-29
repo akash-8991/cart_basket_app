@@ -258,8 +258,8 @@
         },
         {
           "refId": "C",
-          "expr": "sum(increase(smartcart_audit_events_total{job=\"smartcart\",action=\"auth.recovery_requested\"}[15m]))",
-          "legendFormat": "recovery requests",
+          "expr": "sum(increase(smartcart_audit_events_total{job=\"smartcart\",action=\"auth.recovery\"}[15m]))",
+          "legendFormat": "recovery attempts",
           "datasource": {
             "type": "prometheus",
             "uid": "${datasource}"

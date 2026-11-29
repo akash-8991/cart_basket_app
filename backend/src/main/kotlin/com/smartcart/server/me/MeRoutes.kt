@@ -27,7 +27,10 @@ import kotlinx.serialization.Serializable
 import java.time.Instant
 import java.time.temporal.ChronoUnit
 
-@Serializable data class Profile(val userId: String, val emailMasked: String, val emailVerified: Boolean, val privacyMode: String, val createdAt: String)
+@Serializable data class Profile(val userId: String, val fullName: String, val emailMasked: String, val privacyMode: String, val createdAt: String)
+
+/** CR-008: an export's status and, once ready, the data. */
+@Serializable data class DataExport(val requestId: String, val status: String, val readyAt: String?, val expiresAt: String?, val export: kotlinx.serialization.json.JsonObject?)
 @Serializable data class Consent(val key: String, val granted: Boolean, val version: String, val updatedAt: String)
 @Serializable data class ConsentList(val consents: List<Consent>)
 @Serializable data class SetConsentRequest(val granted: Boolean, val version: String)
@@ -51,7 +54,7 @@ fun maskEmail(email: String): String {
     return "${local.take(1)}***@${domain.take(1)}***" + if (tld.isNotEmpty()) ".$tld" else ""
 }
 
-fun ProfileRow.wire() = Profile(userId, maskEmail(email), emailVerified, privacyMode, createdAt.wire())
+fun ProfileRow.wire() = Profile(userId, fullName, maskEmail(email), privacyMode, createdAt.wire())
 
 private fun ConsentRow.wire() = Consent(key, granted, version, updatedAt.wire())
 
@@ -109,8 +112,13 @@ fun Route.meRoutes(s: Services) = authenticate(AUTH_USER) {
             val req = call.receive<StepUp>()
             call.onceOnly(s, "export:${u.userId}", ApiJson.encodeToString(StepUp.serializer(), req)) {
                 val r = io { s.me.requestExport(u.userId, req.password, call.requestContext(s)) }
-                DataRequestAccepted(r.requestId, r.status, "Your export will be emailed to your registered address.", Limits3.EXPORT_SLA_DAYS)
+                DataRequestAccepted(r.requestId, r.status, "Your data is being prepared. Save it from this screen when it is ready.", Limits3.EXPORT_SLA_DAYS)
             }
+        }
+
+        get("/data/export/{requestId}") {
+            val e = io { s.me.export(call.user().userId, call.parameters["requestId"]!!) }
+            call.respond(DataExport(e.requestId, e.status, e.readyAt?.wire(), e.expiresAt?.wire(), e.body?.let { kotlinx.serialization.json.Json.parseToJsonElement(it) as kotlinx.serialization.json.JsonObject }))
         }
 
         post("/data/delete") {

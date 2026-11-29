@@ -149,7 +149,6 @@ fun HomeScreen(
     onConnectHistory: () -> Unit,
     onSettings: () -> Unit,
     onChatHistory: () -> Unit,
-    onVerifyEmail: () -> Unit = {},
 ) {
     val c = LocalAppContainer.current
     val vm = viewModel { HomeViewModel(c.dashboard, c.analytics) }
@@ -180,10 +179,6 @@ fun HomeScreen(
                     Text(who?.let { stringResource(R.string.home_signed_in_as, it) } ?: stringResource(R.string.home_session_protected), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 if (paused) Banner(stringResource(R.string.home_paused), tone = Tone.WARNING)
-                // CR-003 §2: until the email is confirmed, recovery by email can't be relied on.
-                if ((account as? com.smartcart.model.AccountState.SignedIn)?.emailVerificationRequired == true) {
-                    Banner(stringResource(R.string.home_verify_body), tone = Tone.INFO, title = stringResource(R.string.home_verify_title), actionLabel = stringResource(R.string.home_verify_action), onAction = onVerifyEmail)
-                }
             }
             // 2. KPI summary
             item {

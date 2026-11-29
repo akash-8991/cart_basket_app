@@ -12,8 +12,9 @@ enum class PrivacyMode {
 @Serializable
 data class Profile(
     val userId: String,
+    /** CR-008. */
+    val fullName: String = "",
     val emailMasked: String,
-    val emailVerified: Boolean,
     val privacyMode: PrivacyMode,
     val createdAt: String,
 )
@@ -67,6 +68,26 @@ data class DataRequestAccepted(
     val status: DataRequestStatus,
     val message: String,
     val slaDays: Int? = null,
+)
+
+/** CR-008: an export is downloaded in the app, for 7 days once ready. */
+@Serializable
+enum class ExportStatus {
+    @SerialName("queued") QUEUED,
+    @SerialName("in_progress") IN_PROGRESS,
+    @SerialName("ready") READY,
+    @SerialName("failed") FAILED,
+    @SerialName("expired") EXPIRED,
+}
+
+@Serializable
+data class DataExport(
+    val requestId: String,
+    val status: ExportStatus,
+    val readyAt: String? = null,
+    val expiresAt: String? = null,
+    /** The person's data, present only when ready; saved to the phone as it is. */
+    val export: kotlinx.serialization.json.JsonObject? = null,
 )
 
 enum class DeleteScope(val key: String) { HISTORY("history"), CHAT("chat"), ACCOUNT("account") }

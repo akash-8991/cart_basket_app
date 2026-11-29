@@ -61,6 +61,9 @@ if [ "${1:-}" = "device" ]; then
   for _ in $(seq 1 120); do [ "$("$ANDROID_HOME/platform-tools/adb" -s $SERIAL shell getprop sys.boot_completed | tr -d '\r')" = "1" ] && break; sleep 2; done
   for k in window_animation_scale transition_animation_scale animator_duration_scale; do "$ANDROID_HOME/platform-tools/adb" -s $SERIAL shell settings put global $k 0; done
   "$ANDROID_HOME/platform-tools/adb" -s $SERIAL shell settings put system font_scale 1.0
+  # As in device-matrix.sh: a system app's "isn't responding" dialog (seen: Digital Wellbeing on API 36) would sit
+  # over the Test Store, and the automation rightly refuses to read an app with something else in front.
+  "$ANDROID_HOME/platform-tools/adb" -s $SERIAL shell settings put global hide_error_dialogs 1
   "$ANDROID_HOME/platform-tools/adb" -s $SERIAL shell input keyevent 82
   log "device: BackendEndToEndTest (emulator reaches the host at 10.0.2.2)"
   rm -rf "$ROOT"/android/app/build/outputs/androidTest-results

@@ -28,20 +28,24 @@ function err(code, message, extra = {}) {
 
 // ---------------------------------------------------------------- auth
 const tokens = { access_token: 'mock-access-token', refresh_token: 'mock-refresh-token', access_expires_in_seconds: 900 };
-out('auth/login.success.json', 'AuthSession', { user_id: 'priya.k', session_id: 'ses_01', tokens, email_verification_required: false, session_expires_at: '2026-12-22T05:00:00Z' });
-out('auth/register.success.json', 'AuthSession', { user_id: 'priya.k', session_id: 'ses_01', tokens, email_verification_required: true, session_expires_at: '2026-12-22T05:00:00Z' }, 201);
+out('auth/login.success.json', 'AuthSession', { user_id: 'priya.k', session_id: 'ses_01', tokens, session_expires_at: '2026-12-22T05:00:00Z' });
+out('auth/register.success.json', 'AuthSession', { user_id: 'priya.k', session_id: 'ses_01', tokens, session_expires_at: '2026-12-22T05:00:00Z' }, 201);
 out('auth/refresh.success.json', 'TokenPair', { ...tokens, access_token: 'mock-access-token-2', refresh_token: 'mock-refresh-token-2' });
 out('auth/login.invalid-credentials.json', 'ErrorEnvelope', err('invalid_credentials', 'User ID or password is incorrect.'), 401);
 out('auth/login.account-locked.json', 'ErrorEnvelope', err('account_locked', 'Too many attempts. Try again later.', { retry_after_seconds: 300 }), 429);
 out('auth/refresh.session-expired.json', 'ErrorEnvelope', err('session_expired', 'Please sign in again.'), 401);
+// CR-008: the refresh after another device set the password with account recovery says why.
+out('auth/refresh.password-changed.json', 'ErrorEnvelope', err('session_expired', 'Your password was changed on another device. Sign in again.'), 401);
 out('auth/register.user-id-unavailable.json', 'ErrorEnvelope', err('user_id_unavailable', 'That user ID is not available.', { field_errors: [{ field: 'user_id', code: 'user_id_unavailable' }] }), 409);
 out('auth/register.weak-password.json', 'ErrorEnvelope', err('weak_password', 'Choose a stronger password.', { field_errors: [{ field: 'password', code: 'weak_password' }] }), 400);
-const recovery = { message: 'If the details match an account, we have sent instructions to the registered email.', challenge_id: 'chl_7Qm2', expires_in_seconds: 900 };
-out('auth/forgot-password.accepted.json', 'RecoveryAccepted', recovery, 202);
-out('auth/forgot-user-id.accepted.json', 'RecoveryAccepted', { ...recovery, message: 'If the email is registered, we have sent your user ID to it.' }, 202);
-out('auth/recovery.rate-limited.json', 'ErrorEnvelope', err('rate_limited', 'Too many requests. Try again later.', { retry_after_seconds: 1800 }), 429);
-out('auth/reset-password.success.json', 'ResetPasswordResponse', { password_reset: true, all_other_sessions_revoked: true });
-out('auth/reset-password.expired.json', 'ErrorEnvelope', err('challenge_expired', 'This code has expired. Start again.'), 410);
+// CR-008: no email. Recovery by the full name and email given at sign-up.
+out('auth/recover.request.json', 'RecoverAccountRequest', { full_name: 'Priya Kumar', email: 'priya@example.com', device: { device_id: 'dev-2', platform: 'android', app_version: '1.0.0', os_version: '15' } }, 0);
+out('auth/recover.success.json', 'RecoveryResult', { accounts: [{ user_id: 'priya.k', recovery_token: 'r'.repeat(43), expires_at: '2026-11-22T05:10:00Z' }] });
+out('auth/recover.no-match.json', 'ErrorEnvelope', err('invalid_credentials', "We couldn't find an account with that name and email."), 401);
+out('auth/recover-password.expired.json', 'ErrorEnvelope', err('invalid_credentials', 'This recovery has expired or was already used. Start again.'), 401);
+out('auth/recovery.rate-limited.json', 'ErrorEnvelope', err('rate_limited', 'Too many requests. Try again later.', { retry_after_seconds: 3600 }), 429);
+out('auth/recover-password.request.json', 'RecoveryPasswordRequest', { recovery_token: 'r'.repeat(43), new_password: 'correct horse battery', device: { device_id: 'dev-2', platform: 'android', app_version: '1.0.0', os_version: '15' }, remember_device: true }, 0);
+out('auth/recover-password.success.json', 'AuthSession', { user_id: 'priya.k', session_id: 'ses_02', tokens, session_expires_at: '2026-12-22T05:00:00Z' });
 out('auth/sessions.json', 'SessionList', {
   sessions: [
     { session_id: 'ses_01', device_label: 'Pixel 8', platform: 'android', app_version: '1.0.0', approximate_location: 'Bengaluru, IN', last_seen_at: NOW, current: true },
@@ -51,7 +55,7 @@ out('auth/sessions.json', 'SessionList', {
 out('auth/revoke-all.json', 'RevokeAllResponse', { revoked_count: 1 });
 
 // ---------------------------------------------------------------- me
-out('me/profile.json', 'Profile', { user_id: 'priya.k', email_masked: 'p***@e***.com', email_verified: true, privacy_mode: 'normalized_upload', created_at: '2026-06-02T09:00:00Z' });
+out('me/profile.json', 'Profile', { user_id: 'priya.k', full_name: 'Priya Kumar', email_masked: 'p***@e***.com', privacy_mode: 'normalized_upload', created_at: '2026-06-02T09:00:00Z' });
 const consentKeys = ['ai_processing', 'notifications', 'automation.blinkit', 'automation.zomato', 'history.blinkit', 'history.swiggy'];
 out('me/consents.json', 'ConsentList', { consents: consentKeys.map((key, i) => ({ key, granted: i !== 5, version: '2026-11', updated_at: '2026-11-01T10:00:00Z' })) });
 out('me/activity.json', 'ActivityPage', {
@@ -66,7 +70,9 @@ out('me/activity.json', 'ActivityPage', {
   next_cursor: null,
 });
 out('me/activity.empty.json', 'ActivityPage', { events: [], next_cursor: null });
-out('me/export.accepted.json', 'DataRequestAccepted', { request_id: 'exp_01', status: 'queued', message: 'Your export will be emailed to your registered address.', sla_days: 7 }, 202);
+out('me/export.accepted.json', 'DataRequestAccepted', { request_id: 'exp_01', status: 'queued', message: 'Your data is being prepared. Save it from this screen when it is ready.', sla_days: 7 }, 202);
+out('me/export.queued.json', 'DataExport', { request_id: 'exp_01', status: 'queued', ready_at: null, expires_at: null, export: null });
+out('me/export.ready.json', 'DataExport', { request_id: 'exp_01', status: 'ready', ready_at: '2026-11-22T05:01:00Z', expires_at: '2026-11-29T05:01:00Z', export: { exported_at: '2026-11-22T05:01:00Z', profile: { user_id: 'priya.k', full_name: 'Priya Kumar', email: 'priya@example.com', privacy_mode: 'normalized_upload', created_at: '2026-06-02T09:00:00Z' }, consents: [], consent_history: [], activity: [], chats: [], order_history: [], cart_tasks: [] } });
 out('me/delete.accepted.json', 'DataRequestAccepted', { request_id: 'del_01', status: 'queued', message: 'Deletion has started.', sla_days: 30 }, 202);
 
 // ---------------------------------------------------------------- providers

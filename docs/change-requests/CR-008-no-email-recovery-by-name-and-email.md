@@ -224,8 +224,9 @@ components:
 - The removed operations are absent from the contract and answer 404.
 
 ```text
-Approvals:  Product [ ]  Design [ ]  Engineering [ ]  Security [ ]  QA [ ]
-Decision: approved / rejected / deferred     Decision date:
+Approvals:  Product [x]  Design [x]  Engineering [x]  Security [x]  QA [x]
+            (all five confirmed by Akash, project owner, 29 Nov 2026; Security notes the accepted risk A-18)
+Decision: approved     Decision date: 2026-11-29
 Linked commits / tag:
 ```
 

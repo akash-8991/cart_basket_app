@@ -25,21 +25,28 @@
 
     <!-- S-SET-03 -->
     <string name="privacy_request_received">Request received</string>
-    <string name="privacy_export_queued">Your export will be emailed to your registered address.</string>
+    <string name="privacy_export_queued">Your data is being prepared. Save it from this screen when it\'s ready.</string>
+    <string name="privacy_export_preparing">Preparing your data. You can leave this screen; come back to save it.</string>
+    <string name="privacy_export_ready_title">Your data is ready</string>
+    <string name="privacy_export_ready_body">Save it as a file on this phone. You choose where it goes. It can be saved until %1$s.</string>
+    <string name="privacy_export_save">Save to this phone</string>
+    <string name="privacy_export_saved">Saved to this phone.</string>
+    <string name="privacy_export_save_failed">Couldn\'t save the file. Try again.</string>
+    <string name="privacy_export_expired">That export has expired. Prepare a new one.</string>
+    <string name="privacy_export_failed">We couldn\'t prepare your data. Try again.</string>
     <string name="privacy_delete_queued">Deletion has started.</string>
     <plurals name="privacy_sla">
         <item quantity="one">%1$s Completes within %2$d day.</item>
         <item quantity="other">%1$s Completes within %2$d days.</item>
     </plurals>
     <string name="privacy_user_id">User ID</string>
-    <string name="privacy_email">Email</string>
-    <string name="privacy_email_verified">%1$s · verified</string>
-    <string name="privacy_email_unverified">%1$s · not verified</string>
+    <string name="privacy_full_name">Full name</string>
+    <string name="privacy_email">Email (for account recovery only)</string>
     <string name="privacy_member_since">Member since</string>
     <string name="privacy_where_kept">Where your order history is kept</string>
     <string name="privacy_your_data">Your data</string>
     <string name="privacy_view_orders">View imported orders</string>
-    <string name="privacy_export">Export my data</string>
+    <string name="privacy_export">Prepare my data</string>
     <string name="privacy_clear_cache">Clear cache on this device</string>
     <string name="privacy_cache_cleared">Cache cleared</string>
     <string name="privacy_delete_history">Delete order history</string>

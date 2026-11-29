@@ -154,7 +154,8 @@ fun ComposeTestRule.registerToHome(shots: Boolean = false) {
     // Register
     waitForText(Device.str(R.string.register_intro))
     onNode(hasSetTextAction() and hasText(Device.str(R.string.auth_user_id))).performTextInput("priya.k")
-    onNode(hasSetTextAction() and hasText(Device.str(R.string.auth_email))).performTextInput("priya@example.com")
+    onNode(hasSetTextAction() and hasText(Device.str(R.string.register_full_name))).performScrollTo().performTextInput("Priya Kumar") // CR-008
+    onNode(hasSetTextAction() and hasText(Device.str(R.string.auth_email))).performScrollTo().performTextInput("priya@example.com")
     onNode(hasSetTextAction() and hasText(Device.str(R.string.auth_password))).performTextInput("correct horse battery")
     onNode(hasSetTextAction() and hasText(Device.str(R.string.register_confirm_password))).performTextInput("correct horse battery")
     onNode(hasText(Device.str(R.string.register_terms))).performScrollTo().performClick()

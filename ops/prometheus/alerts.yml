@@ -48,13 +48,6 @@ groups:
           summary: "Redis is failing; rate limits and idempotency are held per instance until it's back."
           runbook_url: https://github.com/akash-8991/cart_basket_app/blob/main/docs/runbooks/service-health.md#redis-down
 
-      - alert: SmartCartMailFailing
-        expr: sum(increase(smartcart_mail_failures_total{job="smartcart"}[15m])) > 0
-        labels: { severity: warn }
-        annotations:
-          summary: "Recovery or verification emails couldn't be sent."
-          runbook_url: https://github.com/akash-8991/cart_basket_app/blob/main/docs/runbooks/service-health.md#mail-failing
-
   - name: smartcart-security
     rules:
       - alert: SmartCartLoginFailureSpike
@@ -80,11 +73,18 @@ groups:
           runbook_url: https://github.com/akash-8991/cart_basket_app/blob/main/docs/runbooks/account-takeover.md#stolen-tokens
 
       - alert: SmartCartRecoverySpike
-        expr: sum(rate(smartcart_audit_events_total{job="smartcart",action="auth.recovery_requested"}[10m])) * 60 > 20
+        expr: sum(rate(smartcart_audit_events_total{job="smartcart",action="auth.recovery"}[10m])) * 60 > 20
         for: 10m
         labels: { severity: warn }
         annotations:
-          summary: "More than 20 password-recovery requests a minute."
+          summary: "More than 20 account-recovery attempts a minute: someone may be trying names and emails."
+          runbook_url: https://github.com/akash-8991/cart_basket_app/blob/main/docs/runbooks/account-takeover.md#recovery-abuse
+
+      - alert: SmartCartRecoveryResetSpike
+        expr: sum(increase(smartcart_audit_events_total{job="smartcart",action="auth.recovery_password_set",outcome="success"}[1h])) > 10
+        labels: { severity: page }
+        annotations:
+          summary: "More than 10 passwords set through account recovery in an hour: possible account takeovers (A-18)."
           runbook_url: https://github.com/akash-8991/cart_basket_app/blob/main/docs/runbooks/account-takeover.md#recovery-abuse
 
       - alert: SmartCartHandoffLinkAbuse

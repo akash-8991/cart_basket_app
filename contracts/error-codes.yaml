@@ -13,7 +13,7 @@ codes:
   weak_password:        { http: 400, retryable: false, client_action: show_field_errors }
   invalid_credentials:  { http: 401, retryable: true,  client_action: show_message, note: "Same message for unknown user and wrong password." }
   account_locked:       { http: 429, retryable: true,  client_action: show_wait, note: "Progressive backoff; retry_after_seconds set." }
-  challenge_expired:    { http: 410, retryable: false, client_action: restart_recovery }
+  challenge_expired:    { http: 410, retryable: false, client_action: restart_recovery, note: "Unused since CR-008 (no email codes); kept so older clients still recognise it." }
   rate_limited:         { http: 429, retryable: true,  client_action: show_wait }
   quote_expired:        { http: 410, retryable: true,  client_action: requote }
   price_changed:        { http: 409, retryable: true,  client_action: show_price_change }

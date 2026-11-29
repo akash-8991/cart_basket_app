@@ -1,7 +1,6 @@
 package com.smartcart.server
 
 import com.smartcart.server.providers.setFlag
-import com.smartcart.server.support.RecordingMailer
 import com.smartcart.server.support.assertContract
 import com.smartcart.server.support.errorCode
 import com.smartcart.server.support.getAuthed
@@ -56,16 +55,15 @@ class Cr002Test {
     }
 
     @Test fun privacyModeIsStoredAudittedAndExported() {
-        val mail = RecordingMailer()
-        withApp(testServices(mailer = mail)) { s ->
+        withApp { s ->
             val t = client.register().tokens.accessToken
             val r = client.putJson("/v1/me/privacy-mode", """{"privacy_mode":"normalized_upload"}""", t).assertContract("PUT", "/v1/me/privacy-mode")
             assertTrue("\"privacy_mode\":\"normalized_upload\"" in r.bodyAsText())
             assertTrue("\"privacy_mode\":\"normalized_upload\"" in client.getAuthed("/v1/me", t).bodyAsText())
             assertEquals("validation_failed", client.putJson("/v1/me/privacy-mode", """{"privacy_mode":"everything"}""", t).assertContract("PUT", "/v1/me/privacy-mode").errorCode())
-            client.postJson("/v1/me/data/export", """{"password":"correct horse battery"}""", key, t)
+            val id = Regex("\"request_id\":\"([^\"]+)\"").find(client.postJson("/v1/me/data/export", """{"password":"correct horse battery"}""", key, t).bodyAsText())!!.groupValues[1]
             s.dataRequests.processPending()
-            assertTrue("\"privacy_mode\":\"normalized_upload\"" in mail.sent.last().params.getValue("export_json"))
+            assertTrue("\"privacy_mode\":\"normalized_upload\"" in client.getAuthed("/v1/me/data/export/$id", t).bodyAsText())
             s.db.connection.use { c ->
                 val rs = c.createStatement().executeQuery("select count(*) from audit_log where action = 'privacy.mode_set'")
                 rs.next(); assertEquals(1, rs.getInt(1))

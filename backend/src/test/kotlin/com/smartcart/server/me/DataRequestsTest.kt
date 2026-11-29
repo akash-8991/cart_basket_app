@@ -1,12 +1,11 @@
 package com.smartcart.server.me
 
-import com.smartcart.server.mail.MailTemplate
 import com.smartcart.server.support.PASSWORD
-import com.smartcart.server.support.RecordingMailer
 import com.smartcart.server.support.assertContract
 import com.smartcart.server.support.assertErrorEnvelope
 import com.smartcart.server.support.errorCode
 import com.smartcart.server.support.getAuthed
+import com.smartcart.server.support.login
 import com.smartcart.server.support.loginBody
 import com.smartcart.server.support.postJson
 import com.smartcart.server.support.putJson
@@ -28,26 +27,41 @@ class DataRequestsTest {
         c.createStatement().executeQuery(sql).use { it.next(); it.getInt(1) }
     }
 
-    @Test fun exportNeedsThePasswordThenEmailsTheData() {
-        val mail = RecordingMailer()
-        withApp(testServices(mailer = mail)) { s ->
+    @Test fun exportNeedsThePasswordThenIsDownloadedInTheApp() = withApp { s ->
+        val t = client.register().tokens.accessToken
+        client.putJson("/v1/me/consents/automation.blinkit", """{"granted":true,"version":"2026-11"}""", t)
+        val wrong = client.postJson("/v1/me/data/export", stepUp("not my password"), key, t).assertContract("POST", "/v1/me/data/export")
+        assertEquals("invalid_credentials", wrong.errorCode())
+
+        val ok = client.postJson("/v1/me/data/export", stepUp(), key, t).assertContract("POST", "/v1/me/data/export")
+        assertEquals(202, ok.status.value)
+        assertTrue("\"status\":\"queued\"" in ok.bodyAsText() && "\"sla_days\":7" in ok.bodyAsText())
+        val id = Regex("\"request_id\":\"([^\"]+)\"").find(ok.bodyAsText())!!.groupValues[1]
+        val queued = client.getAuthed("/v1/me/data/export/$id", t).assertContract("GET", "/v1/me/data/export/{requestId}").bodyAsText()
+        assertTrue("\"status\":\"queued\"" in queued && "\"export\":null" in queued, queued)
+
+        // CR-008: no email; the export is downloaded in the app.
+        assertEquals(1, s.dataRequests.processPending())
+        val ready = client.getAuthed("/v1/me/data/export/$id", t).assertContract("GET", "/v1/me/data/export/{requestId}").bodyAsText()
+        assertTrue("\"status\":\"ready\"" in ready, ready)
+        assertTrue("\"user_id\":\"priya.k\"" in ready && "\"full_name\":\"Priya Kumar\"" in ready && "automation.blinkit" in ready && "consent_history" in ready)
+        assertTrue(PASSWORD !in ready && "argon2" !in ready, "no credentials in the export")
+        assertTrue("Your data is ready to save" in client.getAuthed("/v1/me/activity", t).bodyAsText())
+
+        val other = client.register("ravi.s", "ravi@example.com", "dev-9").tokens.accessToken
+        assertEquals(404, client.getAuthed("/v1/me/data/export/$id", other).status.value, "someone else's export (A-15)")
+    }
+
+    @Test fun aReadyExportCanBeDownloadedForSevenDays() {
+        val clock = com.smartcart.server.support.MutableClock()
+        withApp(testServices(clock = clock)) { s ->
             val t = client.register().tokens.accessToken
-            client.putJson("/v1/me/consents/automation.blinkit", """{"granted":true,"version":"2026-11"}""", t)
-            val wrong = client.postJson("/v1/me/data/export", stepUp("not my password"), key, t).assertContract("POST", "/v1/me/data/export")
-            assertEquals("invalid_credentials", wrong.errorCode())
-
-            val ok = client.postJson("/v1/me/data/export", stepUp(), key, t).assertContract("POST", "/v1/me/data/export")
-            assertEquals(202, ok.status.value)
-            assertTrue("\"status\":\"queued\"" in ok.bodyAsText() && "\"sla_days\":7" in ok.bodyAsText())
-
-            assertEquals(1, s.dataRequests.processPending())
-            val sent = mail.sent.single { it.template == MailTemplate.DATA_EXPORT }
-            assertEquals("priya@example.com", sent.to)
-            val export = sent.params.getValue("export_json")
-            assertTrue("\"user_id\":\"priya.k\"" in export && "automation.blinkit" in export && "consent_history" in export)
-            assertTrue(PASSWORD !in export && "argon2" !in export, "no credentials in the export")
-            assertTrue("data_exported" in client.getAuthed("/v1/me/activity", t).bodyAsText())
-            assertEquals(1, count(s, "select count(*) from data_requests where status = 'completed'"))
+            val id = Regex("\"request_id\":\"([^\"]+)\"").find(client.postJson("/v1/me/data/export", stepUp(), key, t).bodyAsText())!!.groupValues[1]
+            s.dataRequests.processPending()
+            clock.advance(java.time.Duration.ofDays(7).plusMinutes(1))
+            val again = client.login().tokens.accessToken // the earlier access token has long expired
+            assertTrue("\"status\":\"expired\"" in client.getAuthed("/v1/me/data/export/$id", again).bodyAsText())
+            assertEquals(1, s.purgeExpiredExports(), "and the file is deleted")
         }
     }
 
@@ -72,8 +86,7 @@ class DataRequestsTest {
     }
 
     @Test fun deletingTheAccountSignsOutAtOnceThenErasesEverything() {
-        val mail = RecordingMailer()
-        withApp(testServices(mailer = mail)) { s ->
+        withApp { s ->
             val a = client.register()
             val t = a.tokens.accessToken
             client.putJson("/v1/me/consents/ai_processing", """{"granted":true,"version":"2026-11"}""", t)
@@ -84,15 +97,14 @@ class DataRequestsTest {
             // Immediately: every session is gone and the account can't be used or recovered.
             assertEquals(401, client.getAuthed("/v1/me", t).status.value)
             assertEquals("invalid_credentials", client.postJson("/v1/auth/login", loginBody()).errorCode())
-            client.postJson("/v1/auth/forgot-password", """{"user_id":"priya.k","email":"priya@example.com"}""")
-            assertTrue(mail.sent.none { it.template == MailTemplate.PASSWORD_RESET_CODE })
+            val recover = """{"full_name":"Priya Kumar","email":"priya@example.com","device":${com.smartcart.server.support.device("dev-2")}}"""
+            assertEquals("invalid_credentials", client.postJson("/v1/auth/recover", recover).errorCode(), "nor recovered")
 
             assertEquals(1, s.dataRequests.processPending())
             for (table in listOf("users", "sessions", "refresh_tokens", "consents", "consent_events", "activity_events", "data_requests")) {
                 assertEquals(0, count(s, "select count(*) from $table"), "$table is empty")
             }
             assertTrue(count(s, "select count(*) from audit_log where actor_user_id = 'priya.k'") > 0, "the audit trail survives")
-            assertEquals(MailTemplate.ACCOUNT_DELETED, mail.sent.last().template)
             assertEquals(201, client.postJson("/v1/auth/register", com.smartcart.server.support.registerBody(), key).status.value, "the user ID is free again")
         }
     }

@@ -129,7 +129,7 @@ class AccessibilityAuditTest {
         }
         screen = { WelcomeScreen({}, {}, {}) }; audit("welcome", s(R.string.welcome_create))
         screen = { RegisterScreen({}, {}, {}) }; audit("register", s(R.string.register_intro))
-        screen = { LoginScreen({}, {}, {}, {}) }; audit("login", s(R.string.login_remember))
+        screen = { LoginScreen({}, {}, {}) }; audit("login", s(R.string.login_remember))
         screen = { HomeScreen({}, {}, {}, {}, {}, {}, {}) }; audit("home", s(R.string.kpi_total_orders))
         dark = true; audit("home", s(R.string.kpi_total_orders)); dark = false
 
@@ -163,7 +163,7 @@ class AccessibilityAuditTest {
         screen = { ProvidersScreen({}) }; audit("providers", s(R.string.providers_intro))
         screen = { PrivacyScreen({}, {}) }; audit("privacy", s(R.string.privacy_user_id))
         screen = { HelpScreen({}) }; audit("help", s(R.string.help_stop_title))
-        screen = { com.smartcart.app.feature.auth.VerifyEmailScreen({}, {}) }; audit("verify-email", s(R.string.verify_body))
+        screen = { com.smartcart.app.feature.auth.RecoverAccountScreen({}, {}, {}) }; audit("recover-account", s(R.string.recover_intro))
 
         // CR-004: saved addresses (list and form), and the cart card's "Deliver to" row via the form's own screen.
         c = container(MockConfig(latencyMs = 0))

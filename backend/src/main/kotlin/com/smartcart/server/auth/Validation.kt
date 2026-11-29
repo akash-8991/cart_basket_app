@@ -12,6 +12,8 @@ class Validator {
 
     fun userId(v: String, field: String = "user_id") = check(USER_ID.matches(v), field, "invalid_format")
     fun email(v: String, field: String = "email") = check(v.length <= 254 && EMAIL.matches(v), field, "invalid_format")
+    /** CR-008: 1–80 characters once spaces are trimmed; asked again, with the email, to recover the account. */
+    fun fullName(v: String, field: String = "full_name") = check(v.trim().length in 1..80, field, "invalid_length")
     fun password(v: String, field: String = "password") = check(v.length in 10..128, field, "invalid_length")
     fun nonBlank(v: String, field: String, max: Int = 64) = check(v.isNotBlank() && v.length <= max, field, "invalid_format")
     fun device(d: DeviceInfo, prefix: String = "device") {
@@ -26,7 +28,7 @@ class Validator {
 
     companion object {
         val USER_ID = Regex("^[a-z0-9._-]{4,30}$")
-        // Deliberately simple: the address is proven by mail delivery, not by a regex.
+        // Deliberately simple. SmartCart never mails this address (CR-008); it only has to match at recovery.
         val EMAIL = Regex("^[^@\\s]{1,64}@[^@\\s]+\\.[^@\\s]{2,}$")
 
         inline fun validate(block: Validator.() -> Unit) = Validator().apply(block).throwIfInvalid()

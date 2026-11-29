@@ -34,17 +34,6 @@ class SecurityPrimitivesTest {
         assertFalse(PasswordPolicy.isWeak("correct horse battery", "priya.k", "priya@example.com"))
     }
 
-    @Test fun signedChallengeIdsCarryTheirTimeAndResistForgery() {
-        val s = Secrets.random()
-        val t = Instant.parse("2026-11-26T05:00:00Z")
-        val id = s.signedChallengeId(t)
-        assertEquals(t, s.challengeIssuedAt(id))
-        assertNull(Secrets.random().challengeIssuedAt(id), "another key can't verify it")
-        val flipped = id.dropLast(1) + (if (id.last() == 'A') 'B' else 'A')
-        assertNull(s.challengeIssuedAt(flipped))
-        assertNull(s.challengeIssuedAt("chl_short"))
-    }
-
     @Test fun inMemoryLimiterWindows() {
         val clock = MutableClock()
         val l = InMemoryRateLimiter(clock)

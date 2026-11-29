@@ -6,7 +6,6 @@ import com.smartcart.server.security.InMemoryIdempotencyStore
 import com.smartcart.server.security.InMemoryRateLimiter
 import com.smartcart.server.security.SigningKeys
 import com.smartcart.server.support.MutableClock
-import com.smartcart.server.support.RecordingMailer
 import com.smartcart.server.support.TestDb
 import com.smartcart.server.support.getAuthed
 import com.smartcart.server.support.login
@@ -52,7 +51,7 @@ class DurabilityTest {
     /** One server instance on [db]; each call is a fresh process (nothing shared in memory). */
     private fun instance(db: DataSource) = Services(
         testConfig().copy(secretKey = secret, jwtPrivateKey = jwt.first, jwtPublicKey = jwt.second), db,
-        clock = clock, limiter = InMemoryRateLimiter(clock), idempotency = InMemoryIdempotencyStore(clock), mailer = RecordingMailer(),
+        clock = clock, limiter = InMemoryRateLimiter(clock), idempotency = InMemoryIdempotencyStore(clock),
     )
 
     private suspend fun HttpClient.unlock(t: String) {

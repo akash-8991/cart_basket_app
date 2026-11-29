@@ -21,10 +21,13 @@ Signs that someone is trying to get into accounts that aren't theirs. Passwords 
 
 ## Recovery abuse
 
-**Alert:** `SmartCartRecoverySpike` (warn).
+**Alerts:** `SmartCartRecoverySpike` (warn), `SmartCartRecoveryResetSpike` (page).
 
-1. Recovery answers the same for every request and is throttled per account and source, so this mostly costs email sending. Check the mail provider's volume and bounce rate.
-2. Block abusive sources at the edge. If codes are being guessed, the per-account lockout stops it (`auth.lockout`).
+SmartCart sends no email (CR-008). An account is recovered with the **full name and email** given at sign-up, so anyone who knows both can set a new password: a risk the product owner accepted (threat model A-18). Each email gets 5 attempts an hour, then an hour's lock; devices and IPs are limited too. Setting a password signs out every other device, which is told why.
+
+1. **Many attempts:** someone is trying names and emails. Find the sources: `select ip_hash, count(*) from audit_log where action = 'auth.recovery' and occurred_at > now() - interval '30 minutes' group by 1 order by 2 desc limit 20;` and block them at the edge.
+2. **Many passwords set through recovery** (the page): treat each as a possible takeover. List them: `select actor_user_id, occurred_at, ip_hash from audit_log where action = 'auth.recovery_password_set' and outcome = 'success' and occurred_at > now() - interval '2 hours' order by occurred_at;` Accounts recovered from the same `ip_hash` as others are the most suspicious.
+3. For a suspected takeover: revoke the account's sessions and suspend automation for it (`automation.global.enabled` off if widespread). The real owner can recover the account again only with the same name and email, so a takeover can't be undone by the owner alone; this is why A-18 should be revisited before public beta.
 
 ## Handoff link abuse
 

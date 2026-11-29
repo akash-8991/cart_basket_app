@@ -71,7 +71,8 @@ fun Application.installHttp() {
                 call.response.header("RateLimit-Remaining", d.remaining.toString())
                 call.response.header("RateLimit-Reset", d.resetSeconds.toString())
             }
-            call.respondError(e.code, e.fieldErrors, e.retryAfterSeconds)
+            // A message set on the exception (e.g. CR-008's "password changed on another device") replaces the default.
+            call.respondError(e.code, e.fieldErrors, e.retryAfterSeconds, e.message?.takeIf { it != e.code.wire })
         }
         exception<BadRequestException> { call, _ -> call.respondError(ErrorCode.VALIDATION_FAILED) }
         exception<SerializationException> { call, _ -> call.respondError(ErrorCode.VALIDATION_FAILED) }
@@ -97,8 +98,8 @@ fun Throwable.isDatabaseUnavailable(): Boolean = generateSequence(this) { it.cau
     it is java.sql.SQLTransientConnectionException || (it is java.sql.SQLException && it.sqlState?.startsWith("08") == true)
 }
 
-suspend fun ApplicationCall.respondError(code: ErrorCode, fieldErrors: List<FieldError>? = null, retryAfterSeconds: Int? = null) {
+suspend fun ApplicationCall.respondError(code: ErrorCode, fieldErrors: List<FieldError>? = null, retryAfterSeconds: Int? = null, message: String? = null) {
     if (retryAfterSeconds != null) response.header(HttpHeaders.RetryAfter, retryAfterSeconds.toString())
-    val body = ErrorEnvelope(ErrorBody(code.wire, code.message, correlationId(), retryAfterSeconds, fieldErrors))
+    val body = ErrorEnvelope(ErrorBody(code.wire, message ?: code.message, correlationId(), retryAfterSeconds, fieldErrors))
     respond(code.status, TextContent(ApiJson.encodeToString(ErrorEnvelope.serializer(), body), io.ktor.http.ContentType.Application.Json.withCharset(Charsets.UTF_8)))
 }

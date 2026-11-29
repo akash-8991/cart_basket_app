@@ -18,8 +18,6 @@ import com.smartcart.model.OrderPage
 import com.smartcart.model.Profile
 import com.smartcart.model.ProviderList
 import com.smartcart.model.RecommendationList
-import com.smartcart.model.RecoveryAccepted
-import com.smartcart.model.ResetPasswordResponse
 import com.smartcart.model.RevokeAllResponse
 import com.smartcart.model.SessionList
 import com.smartcart.model.TokenPair
@@ -49,8 +47,10 @@ class FixtureContractTest {
         "AuthSession" to AuthSession.serializer(),
         "TokenPair" to TokenPair.serializer(),
         "ErrorEnvelope" to ErrorEnvelope.serializer(),
-        "RecoveryAccepted" to RecoveryAccepted.serializer(),
-        "ResetPasswordResponse" to ResetPasswordResponse.serializer(),
+        "RecoveryResult" to com.smartcart.model.RecoveryResult.serializer(),
+        "RecoverAccountRequest" to com.smartcart.model.RecoverAccountRequest.serializer(),
+        "RecoveryPasswordRequest" to com.smartcart.model.RecoveryPasswordRequest.serializer(),
+        "DataExport" to com.smartcart.model.DataExport.serializer(),
         "SessionList" to SessionList.serializer(),
         "RevokeAllResponse" to RevokeAllResponse.serializer(),
         "Profile" to Profile.serializer(),

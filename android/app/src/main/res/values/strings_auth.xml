@@ -14,14 +14,18 @@
     <!-- Shared fields -->
     <string name="auth_user_id">User ID</string>
     <string name="auth_email">Email</string>
-    <string name="auth_registered_email">Registered email</string>
+    <string name="auth_registered_email">Email given at sign-up</string>
+    <string name="auth_full_name_given">Full name given at sign-up</string>
     <string name="auth_password">Password</string>
     <string name="auth_show_password">Show password</string>
     <string name="auth_hide_password">Hide password</string>
 
     <!-- S-AUTH-02 Register -->
     <string name="register_title">Create account</string>
-    <string name="register_intro">Your user ID and password sign you in. Your email is only used to recover your account.</string>
+    <string name="register_intro">Your user ID and password sign you in. Your full name and email together recover your account if you forget either.</string>
+    <string name="register_full_name">Full name</string>
+    <string name="register_full_name_hint">You\'ll enter it exactly like this to recover your account.</string>
+    <string name="register_email_hint">Used only to recover your account. SmartCart never sends email.</string>
     <string name="register_user_id_hint">4–30 characters: a–z, 0–9, . _ -</string>
     <string name="register_password_hint">At least 10 characters</string>
     <string name="register_confirm_password">Confirm password</string>
@@ -35,8 +39,7 @@
     <string name="login_title">Sign in</string>
     <string name="login_remember">Keep me signed in on this device</string>
     <string name="login_submit">Sign in</string>
-    <string name="login_forgot_user_id">Forgot user ID?</string>
-    <string name="login_forgot_password">Forgot password?</string>
+    <string name="login_recover">Forgot user ID or password? Recover account</string>
 
     <!-- S-AUTH-04 Unlock -->
     <string name="unlock_title">Welcome back</string>
@@ -51,39 +54,30 @@
     <string name="reinstall_sign_in">Sign in</string>
     <string name="reinstall_reset">Reset password</string>
 
-    <!-- S-AUTH-06 Forgot password -->
-    <string name="forgot_pw_title">Reset password</string>
-    <string name="forgot_pw_intro">Enter your user ID and the email registered to it. If they match, we\'ll email you a reset code.</string>
-    <string name="forgot_pw_submit">Send reset code</string>
+    <!-- S-AUTH-06 Recover account (CR-008: by the name and email given at sign-up; no email is sent) -->
+    <string name="recover_title">Recover account</string>
+    <string name="recover_intro">Enter the full name and email you gave when you created your account. If they match, your user ID is shown here and you can set a new password.</string>
+    <string name="recover_submit">Find my account</string>
+    <string name="recover_no_match">We couldn\'t find an account with that name and email. Check both are exactly as you gave them at sign-up.</string>
+    <string name="recover_found_title">Your account</string>
+    <string name="recover_found_body">These user IDs match that name and email. Setting a new password signs you in here and signs out every other device.</string>
+    <string name="recover_user_id">User ID: %1$s</string>
+    <string name="recover_set_password">Set a new password</string>
+    <string name="recover_set_password_for">Set a new password for %1$s</string>
+    <string name="recover_sign_in_instead">Sign in with this user ID</string>
 
-    <!-- S-AUTH-07 Reset password -->
-    <string name="reset_title">Choose a new password</string>
-    <string name="reset_done_title">All set</string>
-    <string name="reset_done_body">Password changed. You\'ve been signed out on all other devices.</string>
-    <string name="reset_sign_in">Sign in</string>
-    <string name="reset_code_sent">If the details matched an account, a code was sent to the registered email. It expires in 15 minutes.</string>
-    <string name="reset_start_again">Start again</string>
-    <string name="reset_code">Code from email</string>
+    <!-- S-AUTH-07 Set a new password -->
+    <string name="reset_title">Set a new password</string>
+    <string name="reset_for">For user ID %1$s. Every other device signed in to this account will be signed out.</string>
     <string name="reset_new_password">New password</string>
-    <string name="reset_submit">Change password</string>
+    <string name="reset_submit">Set password and sign in</string>
+    <string name="reset_expired">This recovery has expired or was already used. Start again.</string>
+    <string name="reset_start_again">Start again</string>
 
-    <!-- S-AUTH-08 Forgot user ID -->
-    <string name="forgot_id_title">Forgot user ID</string>
-    <string name="forgot_id_sent_title">Check your email</string>
-    <string name="forgot_id_sent_body">If the email is registered, we\'ve sent your user ID to it.</string>
-    <string name="forgot_id_back">Back to sign in</string>
-    <string name="forgot_id_intro">Enter your registered email. For your security, your user ID is only ever sent to that email, never shown here.</string>
-    <string name="forgot_id_submit">Email my user ID</string>
+    <!-- CR-008: shown on sign-in after another device set the password with account recovery -->
+    <string name="signed_out_elsewhere_title">You were signed out</string>
+    <string name="signed_out_elsewhere_body">Your password was changed on another device. Sign in again. If it wasn\'t you, recover your account now to set a new password.</string>
 
-    <!-- CR-003 §2: email verification -->
-    <string name="verify_title">Verify your email</string>
-    <string name="verify_body">Enter the 6-digit code we sent to your email address. It expires after 15 minutes.</string>
-    <string name="verify_code">Verification code</string>
-    <string name="verify_submit">Verify</string>
-    <string name="verify_resend">Send a new code</string>
-    <string name="verify_resent">We sent a new code. Earlier codes no longer work.</string>
-    <string name="verify_later">Later</string>
-    <string name="verify_done">Email verified</string>
     <!-- CR-003 §3: updated terms or privacy notice -->
     <string name="policy_update_title">We\'ve updated our terms</string>
     <string name="policy_update_body">The terms of service or privacy notice changed since you last accepted them. Please review and accept them to keep using SmartCart.</string>
