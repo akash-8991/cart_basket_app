@@ -15,8 +15,9 @@ android {
         applicationId = "com.smartcart.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1.0-mock"
+        // CI's phone-preview release sets these from the tag and run number (.github/workflows/preview-apk.yml).
+        versionCode = (project.findProperty("smartcart.versionCode") as String?)?.toInt() ?: 1
+        versionName = (project.findProperty("smartcart.versionName") as String?) ?: "0.1.0-mock"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // Lets device tests save screenshots that AGP pulls into build/outputs (TestStorage).
         testInstrumentationRunnerArguments["useTestStorageService"] = "true"

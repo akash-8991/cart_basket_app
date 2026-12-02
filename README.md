@@ -2,7 +2,11 @@
 
 Android-first conversational shopping assistant with user-approved automation, full-cart price comparison and order-history insights. Built contract-first; see [`docs/DEVELOPMENT_PLAN.md`](docs/DEVELOPMENT_PLAN.md).
 
-**Current phase:** 1 — mocked frontend. There is no backend yet, and no partner app or Claude call is made.
+## Try it on your phone
+
+**[Download SmartCart for Android](https://github.com/akash-8991/cart_basket_app/releases/latest/download/SmartCart-preview.apk)** (Android 8.0+, phones and tablets). The preview runs entirely on the device with built-in sample data. Install steps: [`docs/INSTALL.md`](docs/INSTALL.md).
+
+**Where it stands:** the frontend is frozen (changes go through change requests, `docs/change-requests/`); the backend (Phase 3) and hardening (Phase 5) are built and tested; Phase 4's real partner-app adapters wait on a device spike and policy reviews. The app drives only the project's own SmartCart Test Store so far.
 
 ## Layout
 

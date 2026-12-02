@@ -1,0 +1,95 @@
+# Phone preview: a standalone SmartCart APK that runs entirely on the phone or tablet (built-in sample data, no
+# server), published as a GitHub Release for anyone to download and install. See docs/INSTALL.md.
+#
+# To publish one:  git tag preview-v0.2.0 && git push origin preview-v0.2.0
+#
+# It is a debug build signed with the CI runner's own debug key, which changes with every run: installing a newer
+# preview over an older one needs the older one uninstalled first. A store-signed build comes from the "Signed
+# release build" job in ci.yml once the signing secrets exist.
+name: Phone preview APK
+
+on:
+  push:
+    tags: ["preview-v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: preview-apk-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Build and publish the preview APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      contents: write # creates the GitHub Release; nothing else
+    defaults:
+      run:
+        working-directory: android
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+
+      - name: Version from the tag
+        id: v
+        run: |
+          VERSION="${GITHUB_REF_NAME#preview-v}"
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Tag must look like preview-v1.2.3, not $GITHUB_REF_NAME"; exit 1; }
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Test, then build the standalone app and the Test Store
+        # No smartcart.backendUrl: the app runs on built-in sample data and never contacts a server.
+        run: |
+          ./gradlew :app:testDebugUnitTest :app:assembleDebug :teststore:assembleDebug --console=plain \
+            -Psmartcart.versionName="${{ steps.v.outputs.version }}-preview" -Psmartcart.versionCode="$GITHUB_RUN_NUMBER"
+
+      - name: Check the APKs
+        run: |
+          BT="$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)"
+          APP=app/build/outputs/apk/debug/app-debug.apk
+          STORE=teststore/build/outputs/apk/debug/teststore-debug.apk
+          for apk in "$APP" "$STORE"; do
+            "$BT/apksigner" verify "$apk"
+            python3 ../tools/secret-scan.py apk "$apk"
+          done
+          # Standalone: no server address may be built in (plain HTTP is allowed only to the emulator and localhost).
+          if unzip -p "$APP" 'classes*.dex' | strings | grep -E '^https?://' | grep -vE '^https?://(10\.0\.2\.2|localhost|127\.0\.0\.1)([:/]|$)' | grep -iE 'smartcart|:8080|:8091'; then
+            echo "A server address is built into the preview APK"; exit 1
+          fi
+          "$BT/aapt2" dump badging "$APP" | head -1
+
+      - name: Publish the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.v.outputs.version }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/dist" && cd "$RUNNER_TEMP/dist"
+          cp "$GITHUB_WORKSPACE/android/app/build/outputs/apk/debug/app-debug.apk" SmartCart-preview.apk
+          cp "$GITHUB_WORKSPACE/android/teststore/build/outputs/apk/debug/teststore-debug.apk" SmartCart-TestStore.apk
+          sha256sum SmartCart-preview.apk SmartCart-TestStore.apk > SHA256SUMS.txt
+          REPO="https://github.com/$GITHUB_REPOSITORY"
+          {
+            echo "**SmartCart for Android, preview $VERSION.** It runs entirely on your phone or tablet with built-in sample data; nothing is sent to a server."
+            echo
+            echo "**Install:** on the phone, download **SmartCart-preview.apk** below, open it, and allow \"Install unknown apps\" for your browser when Android asks. Android 8.0 or newer."
+            echo
+            echo "- Always the newest: $REPO/releases/latest/download/SmartCart-preview.apk"
+            echo "- Full guide: $REPO/blob/main/docs/INSTALL.md"
+            echo "- Optional **SmartCart-TestStore.apk** lets you watch the agent build a cart (see the guide)."
+            echo
+            echo "This is a test build, not a Play Store release: prices, carts and chat replies are samples, and it doesn't use your real shopping apps. Each preview is signed differently, so uninstall an older preview before installing a newer one."
+            echo
+            echo "Built from $GITHUB_SHA. SHA-256:"
+            echo '```'
+            cat SHA256SUMS.txt
+            echo '```'
+          } > notes.md
+          gh release create "$GITHUB_REF_NAME" SmartCart-preview.apk SmartCart-TestStore.apk SHA256SUMS.txt \
+            --repo "$GITHUB_REPOSITORY" --title "SmartCart preview $VERSION" --notes-file notes.md --verify-tag
