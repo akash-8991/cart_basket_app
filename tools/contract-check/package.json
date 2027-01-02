@@ -13,7 +13,7 @@
   "devDependencies": {
     "@stoplight/prism-cli": "5.16.0",
     "@stoplight/spectral-cli": "6.17.1",
-    "ajv": "8.20.0",
+    "ajv": "8.21.0",
     "ajv-formats": "3.0.1",
     "yaml": "2.9.1"
   }
